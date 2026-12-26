@@ -115,7 +115,7 @@ export function turnControl({
 
   // Con Ataque adicional, o un Multiataque a medias, se sigue atacando aunque
   // la acción ya esté gastada.
-  const pending = combatant?.attacksLeft > 0 || (combatant?.multiattackState?.remaining ?? []).some((entry) => entry.count > 0);
+  const pending = combatant?.attacksLeft > 0 || combatant?.flurryLeft > 0 || (combatant?.multiattackState?.remaining ?? []).some((entry) => entry.count > 0);
   const attack = act.reason === 'accion-gastada' && pending ? ALLOWED : act;
 
   return { ...base, move, act, attack };

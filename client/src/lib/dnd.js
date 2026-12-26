@@ -173,9 +173,10 @@ export function weaponAttackBonus(character, item) {
   return mod + (proficient ? proficiencyBonus(character.level) : 0);
 }
 
-/** Modificador de daño de un arma */
-export function weaponDamageModifier(character, weapon) {
-  return abilityModifier(character.abilities[weaponAbility(character, weapon)]);
+/** Modificador de daño de un arma. La furia suma cuerpo a cuerpo con Fuerza; al lanzarla, no. */
+export function weaponDamageModifier(character, weapon, { thrown = false } = {}) {
+  const ability = weaponAbility(character, weapon);
+  return abilityModifier(character.abilities[ability]) + (ability === 'str' && !thrown ? character.rage_bonus ?? 0 : 0);
 }
 
 export function spellcastingAbility(character) {

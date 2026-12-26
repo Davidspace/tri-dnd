@@ -40,6 +40,8 @@ import InventoryPanel from './InventoryPanel.jsx';
 import InteractPanel from './InteractPanel.jsx';
 import NotesPanel from './NotesPanel.jsx';
 import GameDrawer from './GameDrawer.jsx';
+import ClassResourcePanel from './ClassResourcePanel.jsx';
+import { needsChoice } from '../domain/classResources.js';
 import PlayerHud from './PlayerHud.jsx';
 import CharacterQuickView from './CharacterQuickView.jsx';
 import MapControls from './MapControls.jsx';
@@ -50,6 +52,7 @@ import SpellPanel from './SpellPanel.jsx';
 import TableControls from './TableControls.jsx';
 import { tirarYEnviar, trasElDado, useReveal } from '../../../store/reveal.js';
 import RequestRollDialog from './RequestRollDialog.jsx';
+import GrantRollDialog from './GrantRollDialog.jsx';
 import { shotTrace } from '../domain/vision.js';
 import { useTableAudio } from '../hooks/useTableAudio.js';
 import DeathSaveOverlay from './DeathSaveOverlay.jsx';
@@ -158,6 +161,8 @@ export default function TacticalMap({
   // Fase F: descanso de mesa y reloj opcional. `canRest` lo decide la página
   // (el DM, o la cuenta que juega sola una escaramuza).
   canRest = false,
+  // Juega sin DM: puede ajustar sus propias tiradas
+  isSolo = false,
   clockEnabled = false,
   clockLabel = '',
   onRest,
@@ -191,7 +196,9 @@ export default function TacticalMap({
   const [aimingWeaponId, setAimingWeaponId] = useState(null); // arma empuñada desde el hotbar
   // Fase 4c: el DM pide una tirada; el jugador elige a quién ayuda
   const [requestRollOpen, setRequestRollOpen] = useState(false);
+  const [grantRollOpen, setGrantRollOpen] = useState(false);
   const [helpPickerOpen, setHelpPickerOpen] = useState(false);
+  const [resourceOpen, setResourceOpen] = useState(null);
   // Aviso de fin de turno con recursos sin gastar: { message } o null
   const [endTurnConfirm, setEndTurnConfirm] = useState(null);
   // Fase 3 (añadido): «El orco te ataca» y el golpe en tu retrato
@@ -497,9 +504,11 @@ export default function TacticalMap({
   const attackerToken = hudToken ?? enemyAttacker;
   const helpTargets = combat.combatants.filter((c) =>
     c.id !== hudCombatant?.id && (c.kind === 'pj' || c.kind === 'aliado') && !c.dead);
+  const openResource = hudCombatant && hudCharacter?.class_resources?.find(({ key }) => key === resourceOpen);
   const turnKey = `${combat.round}-${combat.turnId}`;
   useEffect(() => {
     setEndTurnConfirm(null);
+    setResourceOpen(null);
     setHelpPickerOpen(false);
     setAimingWeaponId(null);
     setCombatTarget(null);
@@ -547,6 +556,7 @@ export default function TacticalMap({
     setSpellCast(null);
     setSpellError('');
     setHelpPickerOpen(false);
+    setResourceOpen(null);
     setAimingWeaponId(null);
     setCombatTarget(null);
     setInteractTarget(null);
@@ -882,6 +892,7 @@ export default function TacticalMap({
       if (endTurnConfirm) return setEndTurnConfirm(null);
       if (sheetOpen) return setSheetOpen(false);
       if (helpPickerOpen) return setHelpPickerOpen(false);
+      if (resourceOpen) return setResourceOpen(null);
       if (inventoryOpen) return setInventoryOpen(false);
       if (notesOpen) return setNotesOpen(false);
       if (combatTarget) return setCombatTarget(null);
@@ -902,7 +913,7 @@ export default function TacticalMap({
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [aimingWeaponId, spellOpen, endTurnConfirm, helpPickerOpen, inventoryOpen, notesOpen, combatTarget, sheetOpen]);
+  }, [aimingWeaponId, spellOpen, endTurnConfirm, helpPickerOpen, resourceOpen, inventoryOpen, notesOpen, combatTarget, sheetOpen]);
 
   // Clic en el suelo: con un token tuyo seleccionado, calcula camino y coste
   // hasta esa casilla y muestra la vista previa (el movimiento espera a la
@@ -1546,6 +1557,7 @@ export default function TacticalMap({
           onRest={onRest}
           onToggleClock={onToggleClock}
           onRequestRoll={() => setRequestRollOpen(true)}
+          onAdjustRoll={isDm || isSolo ? () => setGrantRollOpen(true) : undefined}
           combat={combat}
           playerView={playerView}
           floors={map.floors ?? []}
@@ -1752,6 +1764,7 @@ export default function TacticalMap({
           weaponId={aimingWeaponId}
           aim={selectedZone} onAim={setAimPart} zoneTargets={zoneTargets}
           helpedBy={attackHelperName}
+          canAdjust={isDm || isSolo}
           onClose={(result) => {
             setCombatTarget(null);
             // Ataque resuelto y sin otro disponible: el arma deja de apuntar
@@ -1848,6 +1861,18 @@ export default function TacticalMap({
         </div>
       )}
 
+      {openResource && (
+        <ClassResourcePanel
+          key={openResource.key}
+          entry={openResource}
+          context={{ gated: combat.active, act: hudGate.act, combatant: hudCombatant }}
+          combatants={combat.combatants}
+          characterId={hudCharacterId}
+          onUse={(resource, choice) => spendClassResource(hudCharacterId, resource, choice)}
+          onClose={() => setResourceOpen(null)}
+        />
+      )}
+
       {endTurnConfirm && (
         <div className="absolute inset-0 z-40 flex items-center justify-center bg-night-950/50 p-4" onClick={() => setEndTurnConfirm(null)}>
           <form
@@ -1897,6 +1922,16 @@ export default function TacticalMap({
             .filter((token) => token.characterId)
             .map((token) => ({ id: token.characterId, name: token.name }))}
           onClose={() => setRequestRollOpen(false)}
+        />
+      )}
+
+      {grantRollOpen && (isDm || isSolo) && (
+        <GrantRollDialog
+          isDm={isDm}
+          characters={map.tokens
+            .filter((token) => token.characterId)
+            .map((token) => ({ id: token.characterId, name: token.name }))}
+          onClose={() => setGrantRollOpen(false)}
         />
       )}
 
@@ -1993,7 +2028,8 @@ export default function TacticalMap({
                 showHudNotice(message);
               }}
               hasToken={Boolean(attackerToken)}
-              shortcutsEnabled={!inventoryOpen && !spellOpen && !sheetOpen && !notesOpen && !helpPickerOpen && !endTurnConfirm && !requestRollOpen}
+              shortcutsEnabled={!inventoryOpen && !spellOpen && !sheetOpen && !notesOpen && !helpPickerOpen && !resourceOpen && !endTurnConfirm && !requestRollOpen}
+              resourceOpen={resourceOpen}
               panelOpen={spellOpen ? 'spells' : inventoryOpen ? 'inventory' : null}
               token={hudDisplay}
               combatant={hudCombatant}
@@ -2036,8 +2072,13 @@ export default function TacticalMap({
                 const resp = await specialAction(hudCombatant.id, kind);
                 if (resp?.error) showHudNotice(resp.error);
               }}
-              onClassResource={async (resource) => {
-                const resp = await spendClassResource(hudCharacterId, resource);
+              onClassResource={async (entry) => {
+                closeHudPanels();
+                if (entry.options && needsChoice(entry, hudCombatant)) {
+                  setResourceOpen(resourceOpen === entry.key ? null : entry.key);
+                  return;
+                }
+                const resp = await spendClassResource(hudCharacterId, entry.key);
                 if (resp?.error) showHudNotice(resp.error);
               }}
               // Salvación de muerte de un PJ agonizante mostrado en el HUD

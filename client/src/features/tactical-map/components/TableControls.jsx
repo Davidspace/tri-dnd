@@ -36,6 +36,7 @@ export default function TableControls({
   onRest,
   onToggleClock,
   onRequestRoll,
+  onAdjustRoll,
 }) {
   const [open, setOpen] = useState(false);
 
@@ -73,15 +74,25 @@ export default function TableControls({
           )}
 
           {/* Tiradas que pide el DM (Fase 4c): cada jugador tira la suya */}
-          {isDm && onRequestRoll && (
+          {(isDm || onAdjustRoll) && (
             <section aria-label="Tiradas">
               <p className="mb-1.5 px-0.5 font-display text-[0.65rem] uppercase tracking-widest text-gold/65">
                 Tiradas
               </p>
-              <button type="button" onClick={onRequestRoll} className={CONTROL_IDLE}>
-                <span>Pedir tirada</span>
-                <span className="text-bone/40">prueba · salvación · grupo</span>
-              </button>
+              <div className="space-y-1.5">
+                {isDm && onRequestRoll && (
+                  <button type="button" onClick={onRequestRoll} className={CONTROL_IDLE}>
+                    <span>Pedir tirada</span>
+                    <span className="text-bone/40">prueba · salvación · grupo</span>
+                  </button>
+                )}
+                {onAdjustRoll && (
+                  <button type="button" onClick={onAdjustRoll} className={CONTROL_IDLE}>
+                    <span>{isDm ? 'Conceder ventaja' : 'Ajustar tirada'}</span>
+                    <span className="text-bone/40">próxima tirada</span>
+                  </button>
+                )}
+              </div>
             </section>
           )}
 

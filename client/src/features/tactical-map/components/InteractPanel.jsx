@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { api } from '../../../api.js';
 import { SKILLS, skillBonus, formatModifier } from '../../../lib/dnd.js';
+import { abilityEdge } from '../../../lib/proficiency.js';
 import { rollAttack } from '../../../lib/dice.js';
 import { Chest } from './RewardChest.jsx';
 import { useBoardReducedMotion } from '../hooks/useBoardReducedMotion.js';
 import { isLootInteraction } from '../domain/interactions.js';
 import { tirarYEnviar } from '../../../store/reveal.js';
+import { useRoom } from '../../../store/socket.js';
 
+const EDGE_SUFFIX = { none: '', adv: ' · ventaja', dis: ' · desventaja' };
 const DOOR_LABELS = { puerta: 'Puerta', escalera: 'Escalera', portal: 'Portal' };
 
 /**
@@ -17,6 +20,8 @@ const DOOR_LABELS = { puerta: 'Puerta', escalera: 'Escalera', portal: 'Portal' }
  * el error se muestra tal cual.
  */
 export default function InteractPanel({ type, target, campaignId, characterId, combat, onLooted, onClose }) {
+  // Ventaja o desventaja que haya concedido el DM para esta tirada
+  const grant = useRoom((s) => s.combat?.rollGrants?.[characterId] ?? null);
   const [char, setChar] = useState(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -137,7 +142,8 @@ export default function InteractPanel({ type, target, campaignId, characterId, c
   function rollSkillCheck() {
     if (disabled || !char) return;
     const bonus = skillBonus(char, skill);
-    const roll = rollAttack(bonus, { label: `Tirada de ${skill.name}`, actorName: char.name });
+    const roll = rollAttack(bonus, {
+      ...abilityEdge(char, skill.ability, `Tirada de ${skill.name}`, grant), actorName: char.name });
     send(roll);
   }
 
@@ -214,7 +220,7 @@ export default function InteractPanel({ type, target, campaignId, characterId, c
                 title={disabledReason}
                 className="w-full rounded-sm border border-gold/50 px-3 py-1.5 text-sm text-gold hover:bg-gold/10 disabled:opacity-40"
               >
-                {char ? `Tirar ${skill.name} (${formatModifier(skillBonus(char, skill))})` : 'Cargando…'}
+                {char ? `Tirar ${skill.name} (${formatModifier(skillBonus(char, skill))})${EDGE_SUFFIX[abilityEdge(char, skill.ability, '', grant).advantage]}` : 'Cargando…'}
               </button>
             </>
           ) : (

@@ -42,10 +42,13 @@ export function useCharacter(id) {
     reload();
   }, [reload]);
 
-  // Un conjuro, un descanso o el DM han cambiado los espacios desde fuera. Se
+  // Un conjuro, un recurso, un descanso o el DM han cambiado lo gastado desde fuera. Se
   // toma solo ese dato para no pisar lo que se esté editando.
   const resourceVersion = useRoom((s) => s.resourceVersions[id] ?? 0);
-  const setResources = useCallback(({ spell_slots, last_cast }) => setChar((c) => c && { ...c, spell_slots, last_cast }), []);
+  const setResources = useCallback((fresh) => setChar((c) => c && {
+    ...c,
+    ...Object.fromEntries(['spell_slots', 'last_cast', 'class_resources', 'inspiration_die', 'raging', 'rage_bonus', 'unarmed'].filter((key) => key in fresh).map((key) => [key, fresh[key]])),
+  }), []);
   useEffect(() => {
     if (!resourceVersion) return;
     api(`/characters/${id}`).then(({ character }) => setResources(character)).catch(() => {});

@@ -1570,6 +1570,31 @@ export const migrations = [
   ALTER TABLE combatants ADD COLUMN surged INTEGER NOT NULL DEFAULT 0;
   ALTER TABLE characters ADD COLUMN class_resources TEXT NOT NULL DEFAULT '{}';
   `,
+  // v84 — Recursos de las demás clases. `attacked` recuerda que la acción del
+  // turno fue Atacar y `flurry_left` los golpes que quedan de la Ráfaga del
+  // monje; `raging`, la furia en curso; `inspiration_die`, las caras del dado
+  // de Inspiración bárdica que el personaje ha recibido.
+  `
+  ALTER TABLE combatants ADD COLUMN attacked INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE combatants ADD COLUMN flurry_left INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE combatants ADD COLUMN raging INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE characters ADD COLUMN inspiration_die INTEGER;
+  `,
+  // v85 — La furia se aplica sola. `raging` pasa a contar las rondas que le
+  // quedan; `rage_fed` recuerda si algo la ha mantenido viva desde el último turno.
+  `
+  ALTER TABLE combatants ADD COLUMN rage_fed INTEGER NOT NULL DEFAULT 0;
+  UPDATE combatants SET raging = 10 WHERE raging > 0;
+  `,
+  // v86 — Ventaja o desventaja que concede el DM para la próxima tirada de un
+  // personaje. Una como mucho por personaje; se borra al gastarse.
+  `
+  CREATE TABLE roll_grants (
+    character_id INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+    campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    mode TEXT NOT NULL CHECK (mode IN ('adv', 'dis'))
+  );
+  `,
 ];
 
 export function runMigrations() {

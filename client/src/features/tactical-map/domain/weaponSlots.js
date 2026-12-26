@@ -10,25 +10,33 @@ import { cellsWithinSight } from './vision.js';
 
 const UNARMED_GEOMETRY = { ranged: false, reach: 1, normalRange: null, longRange: null, thrown: false };
 
-/** Golpe desarmado de 5e: ataque FUE + competencia, daño fijo 1 + FUE. */
+/**
+ * Golpe desarmado de 5e: ataque FUE + competencia y daño fijo 1 + FUE. Con las
+ * Artes marciales del monje el servidor manda además un dado (`character.unarmed`).
+ */
 export function unarmedSlot(character) {
   const str = abilityModifier(character?.abilities?.str ?? 10);
+  const { modifier, die, flat } = character?.unarmed ?? { modifier: str, die: null, flat: Math.max(1, 1 + str) };
   return {
     id: 'desarmado',
     name: 'Golpe desarmado',
     unarmed: true,
     thrown: false,
     geometry: UNARMED_GEOMETRY,
-    attackBonus: str + proficiencyBonus(character?.level ?? 1),
-    damageLabel: `${Math.max(1, 1 + str)} contundente`,
+    attackBonus: modifier + proficiencyBonus(character?.level ?? 1),
+    die,
+    modifier,
+    damageTotal: flat,
+    damageLabel: `${die ? withModifier(die, modifier) : flat} contundente`,
   };
 }
 
-function damageLabel(character, item) {
-  const modifier = weaponDamageModifier(character, item.weapon);
+function withModifier(dice, modifier) {
   const sign = modifier >= 0 ? '+' : '−';
-  return modifier ? `${item.weapon.damageDice} ${sign} ${Math.abs(modifier)}` : item.weapon.damageDice;
+  return modifier ? `${dice} ${sign} ${Math.abs(modifier)}` : dice;
 }
+
+const damageLabel = (character, item) => withModifier(item.weapon.damageDice, weaponDamageModifier(character, item.weapon));
 
 /** ¿Es un arma que el personaje lleva en la mano ahora mismo? */
 export function isWielded(item) {

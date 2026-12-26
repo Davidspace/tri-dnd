@@ -45,3 +45,20 @@ export function wearingUnproficientArmor(character) {
 export function armorPenaltyAppliesTo(character, ability) {
   return (ability === 'str' || ability === 'dex') && wearingUnproficientArmor(character);
 }
+
+/**
+ * Ventaja o desventaja propia de una prueba o salvación, con su motivo en la
+ * etiqueta: la furia ayuda en FUERZA y la armadura sin competencia estorba.
+ * `grant` es lo que haya concedido el DM para esta tirada ({ mode, reason }).
+ */
+export function abilityEdge(character, ability, label, grant = null) {
+  const pros = [ability === 'str' && character?.raging && 'furia', grant?.mode === 'adv' && grant.reason].filter(Boolean);
+  const cons = [
+    armorPenaltyAppliesTo(character, ability) && 'armadura sin competencia',
+    grant?.mode === 'dis' && grant.reason,
+  ].filter(Boolean);
+  if (Boolean(pros.length) === Boolean(cons.length)) return { advantage: 'none', label };
+  return pros.length
+    ? { advantage: 'adv', label: `${label} (ventaja: ${pros.join(', ')})` }
+    : { advantage: 'dis', label: `${label} (desventaja: ${cons.join(', ')})` };
+}

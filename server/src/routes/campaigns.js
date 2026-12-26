@@ -26,6 +26,8 @@ import {
 import { ensureCombatantForCharacter, trySpendMovement, trySpendAction } from '../services/turnEconomy.js';
 import { listCustomRows, serializeCustomEntry } from '../services/customLibrary.js';
 import { lootMarkerInto } from '../services/loot.js';
+import { peekRollEdge, spendRollGrant } from '../services/rollGrants.js';
+import { SKILLS as CHECK_SKILLS, abilityForCheck } from '../rules/checks.js';
 import { grantCampaignLevel } from '../services/leveling.js';
 import { restCampaign, setCampaignClock } from '../services/rest.js';
 import { movementRoute, pathInView } from '../services/movementRoute.js';
@@ -77,6 +79,16 @@ export function getMembership(campaignId, userId) {
 
 export function isSoloCampaign(campaignId) {
   return Boolean(db.prepare('SELECT solo_mode FROM campaigns WHERE id = ?').get(campaignId)?.solo_mode);
+}
+
+// La tirada de una puerta o un marcador la hace el cliente: tiene que llevar la
+// ventaja que marcan las reglas o el DM, no la que elija quien tira.
+function interactionRollError(character, skill, roll) {
+  if (!roll || typeof roll.total !== 'number') return 'Falta la tirada de habilidad';
+  const ability = CHECK_SKILLS[skill] ? abilityForCheck({ habilidad: skill }) : null;
+  return (roll.advantage ?? 'none') === peekRollEdge(character, ability).mode
+    ? null
+    : 'La ventaja de esta tirada ha cambiado; vuelve a tirar';
 }
 
 // Publica una consecuencia únicamente después de resolver la interacción.
@@ -1406,14 +1418,15 @@ campaignsRouter.post('/:id/puertas/:doorId/abrir', (req, res) => {
       return res.status(400).json({ error: 'Tienes que estar al lado de la puerta' });
     }
 
+    const roll = req.body?.roll;
+    const rollError = door.skill ? interactionRollError(character, door.skill, roll) : null;
+    if (rollError) return res.status(400).json({ error: rollError });
+
     const actionSpend = trySpendAction(req.params.id, character.id);
     if (!actionSpend.ok) return res.status(400).json({ error: actionSpend.error });
 
     if (door.skill) {
-      const roll = req.body?.roll;
-      if (!roll || typeof roll.total !== 'number') {
-        return res.status(400).json({ error: 'Falta la tirada de habilidad' });
-      }
+      spendRollGrant(character.id);
       if (roll.total < door.dc) {
         return res.json({ ok: true, opened: false, success: false, dc: door.dc });
       }
@@ -1573,14 +1586,15 @@ campaignsRouter.post('/:id/marcadores/:tokenId/interactuar', (req, res) => {
     Math.max(Math.abs(token.x - charToken.x), Math.abs(token.y - charToken.y), charToken.altitude) <= 1;
   if (!adjacent) return res.status(400).json({ error: 'Tienes que estar al lado' });
 
+  const roll = req.body?.roll;
+  const rollError = token.skill ? interactionRollError(character, token.skill, roll) : null;
+  if (rollError) return res.status(400).json({ error: rollError });
+
   const actionSpend = trySpendAction(req.params.id, character.id);
   if (!actionSpend.ok) return res.status(400).json({ error: actionSpend.error });
 
   if (token.skill) {
-    const roll = req.body?.roll;
-    if (!roll || typeof roll.total !== 'number') {
-      return res.status(400).json({ error: 'Falta la tirada de habilidad' });
-    }
+    spendRollGrant(character.id);
     if (roll.total < token.dc) {
       const consequence = token.failure_consequence || '';
       return res.json({

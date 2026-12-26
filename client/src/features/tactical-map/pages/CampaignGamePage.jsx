@@ -633,6 +633,7 @@ export default function CampaignGamePage() {
         ownCharacterId={ownCharacterId}
         campaignId={campaignId}
         canRest={canRest}
+        isSolo={isSolo}
         clockEnabled={clockEnabled}
         clockLabel={clockLabel}
         restBusy={restBusy}

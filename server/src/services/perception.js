@@ -22,14 +22,16 @@ export function perceptionBonus(character) {
     (proficiencies.includes('perception') ? proficiencyBonus(character?.level) : 0);
 }
 
-export function buildPerceptionRoll(character, random = Math.random) {
-  const kept = Math.floor(random() * 20) + 1;
+export function buildPerceptionRoll(character, random = Math.random, advantage = 'none') {
+  const rolls = Array.from({ length: advantage === 'none' ? 1 : 2 }, () => Math.floor(random() * 20) + 1);
+  const kept = advantage === 'dis' ? Math.min(...rolls) : Math.max(...rolls);
   const modifier = perceptionBonus(character);
   return {
     formula: `1d20${modifier >= 0 ? '+' : ''}${modifier}`,
     label: 'Percepción',
     actorName: character.name,
-    groups: [{ die: 'd20', sides: 20, results: [{ rolls: [kept], kept }] }],
+    groups: [{ die: 'd20', sides: 20, results: [{ rolls, kept }] }],
+    advantage,
     modifier,
     total: kept + modifier,
   };

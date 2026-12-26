@@ -8,6 +8,7 @@ import { ETIQUETAS_RITMO, RITMOS, estaRevelada } from '../features/dice-tray/lib
 import RevealCaption from '../features/dice-tray/components/RevealCaption.jsx';
 import PendingRolls from '../features/dice-tray/components/PendingRolls.jsx';
 import RollCard from './RollCard.jsx';
+import AdjustRoll from './AdjustRoll.jsx';
 
 // La bandeja arrastra three.js y react-three-fiber. Este tirador vive en el
 // bundle principal (el botón flotante está en todas las pantallas), así que la
@@ -44,12 +45,6 @@ function D20Icon({ className }) {
     </svg>
   );
 }
-
-const ADVANTAGE_OPTIONS = [
-  ['dis', 'Desv.'],
-  ['none', 'Normal'],
-  ['adv', 'Vent.'],
-];
 
 /**
  * Tirador de dados siempre accesible: FAB flotante + panel superpuesto
@@ -221,21 +216,9 @@ export default function DiceOverlay() {
               </div>
             </div>
 
-            {/* Ventaja / desventaja (solo afecta a los d20) */}
+            {/* Ventaja / desventaja (solo afecta a los d20 de la próxima tirada) */}
             <div className="mt-3 flex items-center gap-2">
-              <div className="flex flex-1 gap-1 rounded-sm border border-bone/15 p-1">
-                {ADVANTAGE_OPTIONS.map(([value, label]) => (
-                  <button
-                    key={value}
-                    onClick={() => dice.setAdvantage(value)}
-                    className={`flex-1 rounded-sm py-1 font-display text-xs tracking-wide transition-colors ${
-                      dice.advantage === value ? 'bg-gold/80 text-night-950' : 'text-bone/60 hover:text-bone'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <AdjustRoll className="flex-1" value={dice.advantage} onChange={dice.setAdvantage} />
               <button
                 onClick={dice.clearPool}
                 className="rounded-sm border border-bone/15 px-2 py-1.5 text-xs text-bone/60 hover:text-bone"

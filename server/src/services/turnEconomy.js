@@ -21,6 +21,7 @@ import {
 import { consumeMonsterAttack, parseMultiattackState } from './monsterActions.js';
 import { syncBossResources } from './bossActions.js';
 import { abilityModifier } from '../rules/abilities.js';
+import { settleRage, tickRage } from './rage.js';
 import { attacksPerAction } from '../rules/classFeatures.js';
 
 let conditionExpirationNotifier = null;
@@ -161,7 +162,7 @@ export function resetCombatantResources(combatantId) {
   // y las salvaciones de muerte NO se tocan aquí (persisten entre turnos).
   db.prepare(
     `UPDATE combatants SET moved_squares = 0, action_used = 0, bonus_used = 0,
-     attacks_left = 0, loading_fired = 0, surged = 0,
+     attacks_left = 0, loading_fired = 0, surged = 0, attacked = 0, flurry_left = 0,
      dashed = 0, stance = NULL, multiattack_state = '{}',
      legendary_points = legendary_points_max WHERE id = ?`
   ).run(combatantId);
@@ -181,6 +182,7 @@ export function startTurnFor(campaignId, combatantId, round) {
     campaignId
   );
   resetCombatantResources(combatantId);
+  tickRage(combatantId);
   expireHelpFrom(campaignId, combatantId);
   const expiredConditions = tickConditionsForTurn(campaignId, combatantId, 'start');
   if (expiredConditions.length) conditionExpirationNotifier?.(campaignId, expiredConditions);
@@ -229,7 +231,7 @@ export function activateTurnMode(campaignId, { rerollAll = true, deferPj = null 
   scaleDragonsForParty(campaignId);
   db.prepare(
     `UPDATE combatants SET moved_squares = 0, action_used = 0, bonus_used = 0,
-     attacks_left = 0, loading_fired = 0, surged = 0,
+     attacks_left = 0, loading_fired = 0, surged = 0, attacked = 0, flurry_left = 0, rage_fed = 0,
      dashed = 0, stance = NULL, reaction_used_round = NULL, death_save_round = NULL,
      multiattack_state = '{}', help_from_id = NULL WHERE campaign_id = ?`
   ).run(campaignId);
@@ -276,6 +278,7 @@ export function initiativeSummary(campaignId) {
 // tracker (a diferencia de terminar el combate del todo, que sí lo vacía).
 export function deactivateTurnMode(campaignId) {
   resetBreath(campaignId);
+  db.prepare('UPDATE combatants SET raging = 0, rage_fed = 0 WHERE campaign_id = ?').run(campaignId);
   db.prepare('DELETE FROM opportunity_attacks WHERE campaign_id = ?').run(campaignId);
   db.prepare('UPDATE game_tables SET combat_active = 0, combat_turn_id = NULL WHERE campaign_id = ?').run(
     campaignId
@@ -410,7 +413,7 @@ export function trySpendAction(campaignId, characterId) {
 // Gasta un ataque del turno. El primero gasta la acción y, con Ataque
 // adicional, deja los demás pendientes: se pueden repartir entre objetivos y
 // moverse entre uno y otro. Un arma de carga solo dispara una vez por acción.
-export function trySpendAttack(campaignId, character, { loading = false } = {}) {
+export function trySpendAttack(campaignId, character, { loading = false, unarmed = false } = {}) {
   const check = checkTurn(campaignId, character.id);
   if (!check.ok) return check;
   const row = check.combatant;
@@ -419,14 +422,44 @@ export function trySpendAttack(campaignId, character, { loading = false } = {}) 
   }
   if (!check.gated) return { ok: true };
   const pending = row.attacks_left > 0;
+  // Los golpes de la Ráfaga del monje van aparte de la acción
+  if (!pending && row.action_used && row.flurry_left > 0) {
+    if (!unarmed) return { ok: false, error: 'La Ráfaga de golpes es solo con golpes desarmados' };
+    db.prepare('UPDATE combatants SET flurry_left = flurry_left - 1 WHERE id = ?').run(row.id);
+    return { ok: true, attacksLeft: 0 };
+  }
   if (!pending && row.action_used) return { ok: false, error: 'Ya has usado tu acción este turno' };
   if (pending && loading && row.loading_fired) {
     return { ok: false, error: 'Esa arma necesita recargarse: solo dispara una vez por acción' };
   }
   const attacksLeft = pending ? row.attacks_left - 1 : attacksPerAction(character.class_index, character.level) - 1;
-  db.prepare('UPDATE combatants SET action_used = 1, attacks_left = ?, loading_fired = ? WHERE id = ?')
+  db.prepare('UPDATE combatants SET action_used = 1, attacked = 1, attacks_left = ?, loading_fired = ? WHERE id = ?')
     .run(attacksLeft, Number(loading || (pending && Boolean(row.loading_fired))), row.id);
   return { ok: true, attacksLeft };
+}
+
+/** Gasta la acción adicional de un PJ; en modo libre no hay turno que cobrar. */
+export function trySpendBonus(campaignId, characterId) {
+  const check = checkTurn(campaignId, characterId);
+  if (!check.ok) return check;
+  if (check.combatant && conditionsPreventActions(check.combatant.conditions)) {
+    return { ok: false, error: 'Tus condiciones actuales te impiden realizar acciones' };
+  }
+  return check.gated ? tryUseBonusAction(campaignId, check.combatant.id) : { ok: true };
+}
+
+// Ráfaga de golpes del monje: dos golpes desarmados como acción adicional,
+// justo después de la acción de Atacar.
+export function tryFlurry(campaignId, characterId) {
+  const check = checkTurn(campaignId, characterId);
+  if (!check.ok) return check;
+  if (!check.gated) return { ok: false, error: 'La mesa está en modo libre. No hay turnos que gastar.' };
+  if (!check.combatant.attacked) return { ok: false, error: 'Primero tienes que atacar' };
+  if (check.combatant.attacks_left > 0) return { ok: false, error: 'Termina antes los ataques que te quedan' };
+  const bonus = tryUseBonusAction(campaignId, check.combatant.id);
+  if (!bonus.ok) return bonus;
+  db.prepare('UPDATE combatants SET flurry_left = 2 WHERE id = ?').run(check.combatant.id);
+  return { ok: true };
 }
 
 // Oleada de acción: una acción más en este turno, una sola vez por turno. Los
@@ -521,7 +554,7 @@ export const COMBAT_CONDITIONS = [
 //   ventaja en su siguiente prueba de característica o en su siguiente ataque
 //   contra una criatura a 5 pies o menos de quien ayuda, antes del siguiente
 //   turno de quien ayuda. Se guarda en el ayudado (`help_from_id`).
-export function trySpecialAction(campaignId, combatantId, kind, { targetId = null } = {}) {
+export function trySpecialAction(campaignId, combatantId, kind, { targetId = null, bonus = false } = {}) {
   const valid = { correr: 'dash', esquivar: 'esquivar', destrabarse: 'destrabarse', ayudar: 'ayudar' };
   if (!valid[kind]) return { ok: false, error: 'Acción no válida' };
   const table = db
@@ -530,7 +563,7 @@ export function trySpecialAction(campaignId, combatantId, kind, { targetId = nul
   if (!table?.combat_active) return { ok: false, error: 'La mesa está en modo libre' };
   if (table.combat_turn_id !== combatantId) return { ok: false, error: 'No es tu turno' };
   const row = db
-    .prepare('SELECT action_used, kind, character_id, conditions FROM combatants WHERE id = ? AND campaign_id = ?')
+    .prepare('SELECT action_used, bonus_used, kind, character_id, conditions FROM combatants WHERE id = ? AND campaign_id = ?')
     .get(combatantId, campaignId);
   if (!row) return { ok: false, error: 'Combatiente no encontrado' };
   if (row.kind === 'pj' && isPjDowned(row.character_id)) {
@@ -539,7 +572,9 @@ export function trySpecialAction(campaignId, combatantId, kind, { targetId = nul
   if (conditionsPreventActions(row.conditions)) {
     return { ok: false, error: 'Las condiciones actuales impiden realizar acciones' };
   }
-  if (row.action_used) return { ok: false, error: 'Ya has usado tu acción este turno' };
+  // Algunos rasgos la hacen con la acción adicional (el ki del monje)
+  const cost = bonus ? 'bonus_used' : 'action_used';
+  if (row[cost]) return { ok: false, error: `Ya has usado tu acción ${bonus ? 'adicional ' : ''}este turno` };
 
   if (kind === 'ayudar') {
     const target = db
@@ -554,9 +589,9 @@ export function trySpecialAction(campaignId, combatantId, kind, { targetId = nul
     return { ok: true, target };
   }
   if (kind === 'correr') {
-    db.prepare('UPDATE combatants SET action_used = 1, dashed = 1 WHERE id = ?').run(combatantId);
+    db.prepare(`UPDATE combatants SET ${cost} = 1, dashed = 1 WHERE id = ?`).run(combatantId);
   } else {
-    db.prepare('UPDATE combatants SET action_used = 1, stance = ? WHERE id = ?').run(kind, combatantId);
+    db.prepare(`UPDATE combatants SET ${cost} = 1, stance = ? WHERE id = ?`).run(kind, combatantId);
   }
   return { ok: true };
 }
@@ -646,6 +681,7 @@ export function tickConditionsForTurn(campaignId, combatantId, timing) {
     )
     .get(combatantId, campaignId);
   if (!row) return [];
+  if (timing === 'end') settleRage(combatantId);
 
   const result = tickConditionTimers({
     conditions: jsonList(row.conditions),
@@ -712,7 +748,7 @@ export function setConcentration(campaignId, combatantId, spell) {
 // Se llama al caer a 0 PG. Idempotente si ya estaba agonizando con marcas.
 export function startDeathSaves(combatantId) {
   db.prepare(
-    "UPDATE combatants SET death_state = 'dying', death_successes = 0, death_failures = 0, death_save_round = NULL WHERE id = ?"
+    "UPDATE combatants SET raging = 0, death_state = 'dying', death_successes = 0, death_failures = 0, death_save_round = NULL WHERE id = ?"
   ).run(combatantId);
 }
 

@@ -32,6 +32,7 @@ test('los espacios se gastan desde la ficha, se ven en el tablero y los corrige 
 
     const sheet = await playerContext.newPage();
     await sheet.goto(`/personajes/${heroId}`);
+    await sheet.getByRole('tab', { name: 'Conjuros' }).click();
     const cast = sheet.getByRole('button', { name: 'Lanzar Dardo' });
     await expect(cast).toBeDisabled();
     await expect(sheet.getByRole('img', { name: 'Nivel 1: quedan 2 de 2 espacios' })).toBeVisible();
@@ -62,7 +63,7 @@ test('los espacios se gastan desde la ficha, se ven en el tablero y los corrige 
     // El jugador no tiene controles de ajuste. El DM sí, y la mesa se entera.
     await expect(sheet.getByRole('button', { name: /Devolver un espacio/ })).toHaveCount(0);
     const dm = await dmContext.newPage();
-    await dm.goto(`/personajes/${heroId}`);
+    await dm.goto(`/personajes/${heroId}?seccion=conjuros`);
     await dm.getByLabel('Motivo del ajuste').fill('Amuleto');
     await dm.getByRole('button', { name: 'Devolver un espacio de nivel 1' }).click();
     await expect(panel.getByRole('img', { name: 'Nivel 1: quedan 1 de 2 espacios' })).toBeVisible();

@@ -16,6 +16,7 @@ import WeaponRow from '../../../components/WeaponRow.jsx';
 import StatTooltip from '../../../components/StatTooltip.jsx';
 import { useBoardSpell } from '../hooks/useBoardSpell.js';
 import { boardSpells, spellAvailability } from '../domain/hud.js';
+import { flurryOnly } from '../domain/attackFlow.js';
 import HudSlot from './HudSlot.jsx';
 
 /**
@@ -130,7 +131,7 @@ export default function CharacterQuickView({
                   {equipped.map((item) => (
                     <HudSlot key={item.id} icon={item.unarmed ? 'desarmado' : item.geometry.ranged ? 'distancia' : 'melee'}
                       tone="weapon" label={item.name} hint="Apuntar en el tablero" onNotice={setLoadError}
-                      reason={missing || control.attack.message} run={() => onAimWeapon(item.id)}>
+                      reason={missing || control.attack.message || (!item.unarmed && flurryOnly(combatant) ? 'La Ráfaga es solo con golpes desarmados.' : null)} run={() => onAimWeapon(item.id)}>
                       <small>{formatModifier(item.attackBonus)} · {item.damageLabel}</small>
                     </HudSlot>
                   ))}

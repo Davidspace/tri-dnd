@@ -22,7 +22,12 @@ export function awaitingDamage(feedback) {
 export function hasAttackLeft({ combatActive = false, combatant = null, multiattackState = null } = {}) {
   if (!combatActive || !combatant) return false;
   if ((multiattackState?.remaining ?? []).some((entry) => entry.count > 0)) return true;
-  return combatant.attacksLeft > 0 || !combatant.actionUsed;
+  return combatant.attacksLeft > 0 || combatant.flurryLeft > 0 || !combatant.actionUsed;
+}
+
+/** ¿Solo quedan los golpes desarmados de la Ráfaga del monje? */
+export function flurryOnly(combatant) {
+  return Boolean(combatant?.flurryLeft > 0 && combatant.actionUsed && !combatant.attacksLeft);
 }
 
 /**

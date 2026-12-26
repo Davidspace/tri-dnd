@@ -5,6 +5,8 @@ import { lineOfSightFor } from './vision.js';
 import { primordial } from './primordial.js';
 import { bodyHeight, bodyPose, zoneCells } from './dragonFootprint.js';
 import { abilityModifier, proficiencyBonus } from '../rules/abilities.js';
+import { rageBonus } from './rage.js';
+import { unarmedStrike, wearsArmor } from '../rules/classFeatures.js';
 import { isProficientWithWeapon } from '../rules/proficiency.js';
 
 function json(value, fallback) {
@@ -42,6 +44,7 @@ export function characterOpportunityOptions(character) {
     const strength = abilityModifier(abilities.str ?? 10);
     const dexterity = abilityModifier(abilities.dex ?? 10);
     const ability = properties.has('finesse') && dexterity > strength ? dexterity : strength;
+    const rage = ability === strength ? rageBonus(character, { ...item.weapon, properties: [...properties] }) : 0;
     const weaponCategory = item.weapon.weaponCategory ?? data?.weapon_category ?? null;
     const proficient =
       character.kind === 'boss' ||
@@ -54,8 +57,8 @@ export function characterOpportunityOptions(character) {
       damage: [
         {
           dice: item.weapon.damageDice ?? data?.damage?.damage_dice ?? null,
-          amount: item.weapon.damageDice ? undefined : Math.max(0, ability),
-          modifier: ability,
+          amount: item.weapon.damageDice ? undefined : Math.max(0, ability + rage),
+          modifier: ability + rage,
           type: item.weapon.damageType ?? data?.damage?.damage_type?.index ?? null,
         },
       ],
@@ -64,13 +67,15 @@ export function characterOpportunityOptions(character) {
       adamantine: Boolean(item.weapon.adamantine),
     });
   }
-  const strength = abilityModifier(abilities.str ?? 10);
+  const unarmed = unarmedStrike({
+    classIndex: character.class_index, level: character.level, abilities, armored: wearsArmor(inventory),
+  });
   options.push({
     id: 'desarmado',
     name: 'Golpe desarmado',
-    attackBonus: strength + proficiencyBonus(character.level),
+    attackBonus: unarmed.modifier + proficiencyBonus(character.level),
     reach: 1,
-    damage: [{ dice: null, amount: Math.max(1, 1 + strength), modifier: 0, type: 'bludgeoning' }],
+    damage: [{ dice: unarmed.die, amount: unarmed.flat == null ? undefined : unarmed.flat + rageBonus(character), modifier: unarmed.die ? unarmed.modifier : 0, type: 'bludgeoning' }],
     magical: false,
     silvered: false,
     adamantine: false,

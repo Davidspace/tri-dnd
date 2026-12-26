@@ -26,6 +26,9 @@ import { classLevel } from '../services/classProgression.js';
 import { spellChoiceLimits } from '../rules/spellChoices.js';
 import { healingSpellIndexes } from '../services/healing.js';
 import { resourcesFor } from '../services/classResources.js';
+import { rageActive, rageBonus } from '../services/rage.js';
+import { rollInspiration, useClassResource } from '../services/useClassResource.js';
+import { unarmedStrike, wearsArmor } from '../rules/classFeatures.js';
 import { restStateFor, spendHitDice } from '../services/rest.js';
 
 export const charactersRouter = Router();
@@ -67,6 +70,13 @@ function serialize(row) {
   // Calculado: null significa que esta ficha lanza sin límite de espacios.
   Object.assign(c, spellResources(row));
   c.class_resources = resourcesFor(row);
+  c.unarmed = unarmedStrike({
+    classIndex: row.class_index, level: row.level, abilities: c.abilities, armored: wearsArmor(c.inventory),
+  });
+  // Con furia: ventaja en Fuerza y daño extra, que la ficha y la mesa suman solas.
+  c.raging = rageActive(row);
+  c.rage_bonus = rageBonus(row);
+  if (c.unarmed.flat != null) c.unarmed.flat += c.rage_bonus;
   return c;
 }
 
@@ -195,6 +205,19 @@ charactersRouter.post('/:id/lanzar', (req, res) => {
     resources: spellResources(db.prepare('SELECT * FROM characters WHERE id = ?').get(row.id)),
     roll: spellRoll(data, row, slot.level),
   });
+});
+
+// Usar un recurso de clase desde la ficha, para jugar sin tablero.
+charactersRouter.post('/:id/recursos', (req, res) => {
+  const row = getOwned(req, res);
+  if (!row) return;
+  const { resource, amount } = req.body ?? {};
+  const result = resource === 'inspiracion-recibida' ? rollInspiration(req.user.id, row.id)
+    : useClassResource(req.user.id, {
+        characterId: row.id, resource, amount, option: resource === 'segundo-aliento' ? null : 'narrado',
+      });
+  if (!result.ok) return res.status(400).json({ error: result.error });
+  res.json({ ...result, character: serialize(db.prepare('SELECT * FROM characters WHERE id = ?').get(row.id)) });
 });
 
 // Corrección manual del DM, siempre con aviso en la mesa.

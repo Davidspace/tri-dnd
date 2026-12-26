@@ -29,6 +29,7 @@ export function resolveAttackEffects({
   ranged = false,
   longRange = false,
   manualAdvantage = 'none',
+  manualReason = null,
   // Ayudar (Fase 4c): nombre de quien ayuda si está a 5 pies del objetivo
   helpedBy = null,
 } = {}) {
@@ -64,8 +65,8 @@ export function resolveAttackEffects({
     ![...target].some((condition) => MOVEMENT_BLOCKERS.has(condition));
   addIf(disadvantageReasons, targetStance === 'esquivar' && targetCanDodge, 'objetivo esquivando');
 
-  if (manualAdvantage === 'adv') advantageReasons.push('ventaja manual');
-  if (manualAdvantage === 'dis') disadvantageReasons.push('desventaja manual');
+  if (manualAdvantage === 'adv') advantageReasons.push(manualReason ?? 'ventaja manual');
+  if (manualAdvantage === 'dis') disadvantageReasons.push(manualReason ?? 'desventaja manual');
 
   return {
     advantage:

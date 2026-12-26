@@ -7,13 +7,13 @@ import { useEffect, useState } from 'react';
 export { TUTORIAL_SEEN_KEY } from '../lib/sheetTutorial.js';
 
 const TIPS = [
-  { title: 'Puntos de golpe', body: 'Usa los botones − / + junto a "Puntos de golpe" para reflejar daño o curación, o escribe el valor directamente.' },
-  { title: 'Tiradas de característica', body: 'Pulsa el nombre corto de una característica (por ejemplo FUE) para tirar una prueba con su modificador.' },
-  { title: 'Ventaja y desventaja', body: 'Al atacar, usa los botones "Vent." y "Desv." junto a "Atacar" para tirar dos veces y quedarte con el mejor o el peor resultado.' },
-  { title: 'Realizar un ataque', body: 'Equipa un arma en el inventario y aparecerá en "Ataques", con botones para tirar impacto y daño (incluido crítico).' },
-  { title: 'Lanzar un hechizo', body: 'En "Hechizos", cada conjuro conocido muestra botones de ataque o daño según corresponda, y tu CD de salvación arriba de la lista.' },
-  { title: 'Consultar el inventario', body: 'En "Inventario" puedes marcar qué llevas equipado, ajustar cantidades y añadir objetos del compendio o propios.' },
-  { title: 'Modo edición', body: 'Si la ficha es tuya, todos los campos son editables directamente; los cambios se guardan solos unos segundos después de dejar de escribir.' },
+  { title: 'Puntos de golpe', body: 'Usa los botones − / + del panel del personaje para reflejar daño o curación, o escribe el valor directamente.' },
+  { title: 'Tiradas de característica', body: 'Pulsa el medallón de una característica para tirar una prueba con su modificador. La puntuación está justo debajo.' },
+  { title: 'Las secciones', body: 'Combate, Habilidades, Equipo, Conjuros e Historia reúnen el resto de la ficha. Con el teclado, cambia de una a otra con las flechas.' },
+  { title: 'Realizar un ataque', body: 'Empuña un arma en «Equipo» y aparecerá en «Combate», con botones para tirar impacto y daño (incluido crítico). Si la situación da ventaja o desventaja, márcala antes en «Ajustar tirada».' },
+  { title: 'Lanzar un hechizo', body: 'En «Conjuros», cada conjuro conocido muestra botones de lanzar, ataque o daño según corresponda, y tu CD de salvación arriba de la lista.' },
+  { title: 'Equipo y mochila', body: 'En «Equipo» ves qué llevas puesto en cada ranura. Desde la mochila puedes equipar, ajustar cantidades y añadir objetos del compendio o propios.' },
+  { title: 'Modo edición', body: 'Si la ficha es tuya, «Editar datos» te lleva al nombre, la clase, el retrato y el resto de datos de base. Los cambios se guardan solos unos segundos después de dejar de escribir.' },
 ];
 
 export default function SheetTutorial({ open, onClose }) {

@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
+import AdjustRoll from './AdjustRoll.jsx';
 import { DAMAGE_TYPE_NAMES, weaponAttackBonus, weaponDamageModifier, formatModifier } from '../lib/dnd.js';
 import { isProficientWithWeapon } from '../lib/proficiency.js';
 import { rollAttack, rollDamage } from '../lib/dice.js';
 
-// Fila de ataque de un arma equipada: botones de ataque (con ventaja/desventaja)
-// y de daño (normal/crítico). Compartida por la ficha completa y la vista rápida.
+// Fila de ataque de un arma equipada: botones de ataque
+// y de daño (normal/crítico), y el ajuste de ventaja plegado. Compartida por la ficha completa y la vista rápida.
 export default function WeaponRow({ item, char, onRoll, disabled }) {
   const [twoHanded, setTwoHanded] = useState(false);
+  // Vale para un ataque: después vuelve a «Normal»
+  const [advantage, setAdvantage] = useState('none');
   const w = item.weapon;
   const bonus = weaponAttackBonus(char, item);
   const dmgMod = weaponDamageModifier(char, w);
@@ -23,8 +26,9 @@ export default function WeaponRow({ item, char, onRoll, disabled }) {
   const dice = twoHanded && canGoTwoHanded ? w.versatileDice : w.damageDice;
   const typeName = DAMAGE_TYPE_NAMES[w.damageType] ?? '';
 
-  function attack(advantage) {
+  function attack() {
     onRoll(rollAttack(bonus, { advantage, label: `${item.name} — ataque`, actorName: char.name }));
+    setAdvantage('none');
   }
   function damage(crit) {
     onRoll(
@@ -66,14 +70,8 @@ export default function WeaponRow({ item, char, onRoll, disabled }) {
         </label>
       )}
       <div className="mt-2 flex flex-wrap gap-1.5">
-        <button onClick={() => attack('dis')} disabled={disabled} className="rounded-sm border border-blood/50 px-2 py-1 text-xs text-blood hover:bg-blood/10 disabled:opacity-40">
-          Desv.
-        </button>
-        <button onClick={() => attack('none')} disabled={disabled} className="rounded-sm border border-gold/50 px-3 py-1 text-xs text-gold hover:bg-gold/10 disabled:opacity-40">
+        <button onClick={attack} disabled={disabled} className="rounded-sm border border-gold/50 px-3 py-1 text-xs text-gold hover:bg-gold/10 disabled:opacity-40">
           Atacar
-        </button>
-        <button onClick={() => attack('adv')} disabled={disabled} className="rounded-sm border border-moss px-2 py-1 text-xs text-bone/90 hover:bg-moss/20 disabled:opacity-40">
-          Vent.
         </button>
         <span className="mx-1 text-bone/20">|</span>
         <button onClick={() => damage(false)} disabled={disabled} className="rounded-sm border border-bone/30 px-3 py-1 text-xs hover:bg-bone/10 disabled:opacity-40">
@@ -83,6 +81,7 @@ export default function WeaponRow({ item, char, onRoll, disabled }) {
           ¡Crítico!
         </button>
       </div>
+      <AdjustRoll className="mt-1.5" value={advantage} onChange={setAdvantage} disabled={disabled} />
     </div>
   );
 }

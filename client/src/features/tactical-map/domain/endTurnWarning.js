@@ -10,6 +10,7 @@ export function unspentTurnResources({ combatant, remaining = null, canAct = tru
   const left = [];
   if (canAct && !combatant.actionUsed) left.push('la acción');
   if (canAct && combatant.attacksLeft > 0) left.push(combatant.attacksLeft === 1 ? 'un ataque' : `${combatant.attacksLeft} ataques`);
+  if (canAct && combatant.flurryLeft > 0) left.push(combatant.flurryLeft === 1 ? 'un golpe de la Ráfaga' : `${combatant.flurryLeft} golpes de la Ráfaga`);
   if (canAct && !combatant.bonusUsed) left.push('la acción adicional');
   if (Number.isInteger(remaining) && remaining > 0) left.push(`${remaining * 5} pies`);
   return left;

@@ -21,8 +21,9 @@ export const HOTBAR_KEYS = {
   destrabarse: '7',
   buscar: '8',
   ayudar: '9',
-  'segundo-aliento': 'v',
-  oleada: 'b',
+  // Los recursos de la clase, sea cual sea, por orden
+  'clase-1': 'v',
+  'clase-2': 'b',
   conjuros: 'c',
   inventario: 'i',
   ficha: 'h',

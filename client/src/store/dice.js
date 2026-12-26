@@ -65,5 +65,6 @@ export const useDice = create((set, get) => ({
     if (total === 0) return;
     const result = rollPool(pool, { modifier, advantage, kind: 'dice', label: 'Tirada' });
     get().submitRoll(result, { hidden });
+    set({ advantage: 'none' });
   },
 }));

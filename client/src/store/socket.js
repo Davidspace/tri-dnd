@@ -709,11 +709,11 @@ export const useRoom = create((set, get) => ({
     );
   },
 
-  /** Activa un recurso de clase del turno (Segundo aliento, Oleada de acción). */
-  spendClassResource(characterId, resource) {
+  /** Usa un recurso de clase. `choice` lleva lo elegido: { option, amount, targetId }. */
+  spendClassResource(characterId, resource, choice = {}) {
     const { campaignId } = get();
     if (!socket || !campaignId) return Promise.resolve({ error: 'Sin conexión con la mesa' });
-    return new Promise((resolve) => socket.emit('combate:recurso-clase', { campaignId, characterId, resource }, resolve));
+    return new Promise((resolve) => socket.emit('combate:recurso-clase', { campaignId, characterId, resource, ...choice }, resolve));
   },
 
   // --- Tiradas pendientes y pedidas (Fase 4c) ------------------------
@@ -733,6 +733,13 @@ export const useRoom = create((set, get) => ({
   },
 
   /** El DM pide una tirada (prueba, habilidad o salvación) a unos PJ o a todos. */
+  /** Ventaja, desventaja o nada (null) para la próxima tirada de un personaje. */
+  grantRoll(characterId, modo) {
+    const { campaignId } = get();
+    if (!socket || !campaignId) return Promise.resolve({ error: 'Sin conexión con la mesa' });
+    return new Promise((resolve) => socket.emit('tirada:conceder', { campaignId, characterId, modo }, resolve));
+  },
+
   requestRoll(payload) {
     const { campaignId } = get();
     if (!socket || !campaignId) return Promise.resolve({ error: 'Sin conexión con la mesa' });

@@ -2,8 +2,6 @@ import AttackResult from './AttackResult.jsx';
 import { useEffect, useState } from 'react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import {
-  abilityModifier,
-  proficiencyBonus,
   weaponAttackBonus,
   weaponDamageModifier,
   formatModifier,
@@ -17,21 +15,10 @@ import { textoDelMargen } from '../../dice-tray/lib/reveal.js';
 import { resolveAttackEffects } from '../domain/combatRules.js';
 import { rangeValidation, weaponGeometry } from '../domain/combatGeometry.js';
 import { useCharacterWeapons } from '../hooks/useCharacterWeapons.js';
-import { isWielded } from '../domain/weaponSlots.js';
+import { isWielded, unarmedSlot } from '../domain/weaponSlots.js';
+import AdjustRoll from '../../../components/AdjustRoll.jsx';
 import DragonAim from './DragonAim.jsx';
-import { awaitingDamage, canStartAttack, hasAttackLeft, visibleAttackRows } from '../domain/attackFlow.js';
-
-// Golpe desarmado de 5e: ataque FUE + competencia, daño fijo 1 + FUE
-function unarmedWeapon(char) {
-  const str = abilityModifier(char.abilities.str);
-  return {
-    id: 'desarmado',
-    name: 'Golpe desarmado',
-    unarmed: true,
-    attackBonus: str + proficiencyBonus(char.level),
-    damageTotal: Math.max(1, 1 + str),
-  };
-}
+import { awaitingDamage, canStartAttack, flurryOnly, hasAttackLeft, visibleAttackRows } from '../domain/attackFlow.js';
 
 // Chips con los d20 de la tirada: con ventaja/desventaja se ven los dos
 // dados y el descartado queda tachado; el 20 natural en dorado, el 1 en rojo
@@ -107,8 +94,13 @@ export default function AttackPanel({
   lineOfSight = true, trace,
   // Ayudar (Fase 4c): nombre de quien ayuda si está a 5 pies del objetivo
   helpedBy = null,
+  // Solo el DM y quien juega en solitario ajustan la próxima tirada
+  canAdjust = false,
   onClose,
 }) {
+  const grantRoll = useRoom((s) => s.grantRoll);
+  // Lo que ha concedido el DM: el servidor lo aplica, aquí se anticipa.
+  const grant = useRoom((s) => s.combat?.rollGrants?.[attacker.characterId] ?? null);
   const attackTarget = useRoom((s) => s.attackTarget);
   const dealDamage = useRoom((s) => s.dealDamage);
   const combatActive = useRoom((s) => Boolean(s.combat?.active));
@@ -117,6 +109,7 @@ export default function AttackPanel({
   const { character: char, error: loadError } = useCharacterWeapons(attacker.characterId);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [adjusting, setAdjusting] = useState(false);
   const [thrownModes, setThrownModes] = useState({});
   // Resultado de la última acción, anclado a su arma:
   // { type: 'attack', weaponId, hit, crit, ac, roll } |
@@ -141,7 +134,7 @@ export default function AttackPanel({
   const weapons = char
     ? char.inventory.filter((i) => i.weapon && (i.slot === 'mano-principal' || i.slot === 'mano-secundaria'))
     : [];
-  const allRows = char ? [...weapons, unarmedWeapon(char)] : [];
+  const allRows = char ? [...weapons.filter(() => !flurryOnly(attackerCombatant)), unarmedSlot(char)] : [];
   const armed = weaponId != null ? allRows.find((row) => row.id === weaponId) ?? null : null;
   // Con un arma empuñada solo se ve esa, y en cuanto se tira con una, solo la
   // de la tirada: el golpe desarmado no pinta nada si has elegido el dardo.
@@ -150,7 +143,7 @@ export default function AttackPanel({
   const spent = combatActive && attackerCombatant?.actionUsed && !attackLeft;
   const showAttackControls = !spent && canStartAttack({ feedback, attackLeft });
 
-  function effectsFor(row, manualAdvantage = 'none', thrown = false) {
+  function effectsFor(row, thrown = false) {
     const geometry = row.unarmed
       ? { ranged: false, reach: 1, normalRange: null, longRange: null }
       : weaponGeometry(row.weapon, { thrown });
@@ -172,12 +165,13 @@ export default function AttackPanel({
       highGround,
       ranged: geometry.ranged,
       longRange: Boolean(range.longRange),
-      manualAdvantage,
+      manualAdvantage: grant?.mode,
+      manualReason: grant?.reason,
       helpedBy,
     });
   }
 
-  async function attack(row, manualAdvantage) {
+  async function attack(row) {
     if (!char || busy) return;
     const thrown = !row.unarmed && Boolean(thrownModes[row.id]);
     const geometry = row.unarmed
@@ -192,7 +186,7 @@ export default function AttackPanel({
       setError('No hay línea de visión hasta el objetivo.');
       return;
     }
-    const effects = effectsFor(row, manualAdvantage, thrown);
+    const effects = effectsFor(row, thrown);
     if (effects.blocked) {
       setError('Tus condiciones actuales te impiden atacar.');
       return;
@@ -216,7 +210,6 @@ export default function AttackPanel({
           target: targetRef,
           weaponId: row.id,
           thrown,
-          manualAdvantage,
           roll: tirada,
         }),
       { autor: char.name }
@@ -231,6 +224,7 @@ export default function AttackPanel({
     setFeedback({
       type: 'attack',
       weaponId: row.id,
+      thrown,
       attackId: resp.attackId,
       part: targetRef.part,
       zone: part?.name,
@@ -249,7 +243,7 @@ export default function AttackPanel({
     const label = (typeName) =>
       `${row.name} — daño a ${target.name}${typeName ? ` (${typeName})` : ''}${feedback.crit ? ' crítico' : ''}`;
     let roll;
-    if (row.unarmed) {
+    if (row.unarmed && !row.die) {
       // Daño fijo (1 + FUE): sin dados, se comparte como total plano
       roll = {
         kind: 'damage',
@@ -264,10 +258,10 @@ export default function AttackPanel({
         fumble: false,
       };
     } else {
-      roll = rollDamage(row.weapon.damageDice, {
-        modifier: weaponDamageModifier(char, row.weapon),
+      roll = rollDamage(row.die ?? row.weapon.damageDice, {
+        modifier: row.unarmed ? row.modifier : weaponDamageModifier(char, row.weapon, { thrown: feedback.thrown }),
         crit: feedback.crit,
-        label: label(DAMAGE_TYPE_NAMES[row.weapon.damageType] ?? ''),
+        label: label(DAMAGE_TYPE_NAMES[row.unarmed ? 'bludgeoning' : row.weapon.damageType] ?? ''),
         actorName: char.name,
       });
     }
@@ -351,6 +345,19 @@ export default function AttackPanel({
       {spent && !feedback && !busy && <p className="mb-2 text-sm text-orange-200">Ya has usado la acción de este turno.</p>}
       {(error || loadError) && <p className="mb-2 text-xs text-blood">{error || loadError}</p>}
 
+      {canAdjust && showAttackControls && (
+        <AdjustRoll
+          className="mb-1.5"
+          value={grant?.mode ?? 'none'}
+          disabled={busy || adjusting}
+          onChange={async (mode) => {
+            setAdjusting(true);
+            const resp = await grantRoll(attacker.characterId, mode === 'none' ? null : mode);
+            setAdjusting(false);
+            setError(resp?.error ?? '');
+          }}
+        />
+      )}
       <div className="space-y-2">
         {rows.map((row) => {
           const thrown = !row.unarmed && Boolean(thrownModes[row.id]);
@@ -361,7 +368,7 @@ export default function AttackPanel({
             char.kind === 'boss' ||
             isProficientWithWeapon(char.weapon_proficiencies, row.srdIndex, row.weapon.weaponCategory);
           const fb = feedback?.weaponId === row.id ? feedback : null;
-          const automaticEffects = effectsFor(row, 'none', thrown);
+          const automaticEffects = effectsFor(row, thrown);
           const geometry = row.unarmed
             ? { ranged: false, reach: 1, normalRange: null, longRange: null }
             : weaponGeometry(row.weapon, { thrown });
@@ -396,7 +403,7 @@ export default function AttackPanel({
                 </span>
                 <span className="font-mono text-xs text-bone/60">
                   {formatModifier(bonus)}
-                  {row.unarmed ? ` · ${row.damageTotal} contundente` : ` · ${row.weapon.damageDice}`}
+                  {row.unarmed ? ` · ${row.damageLabel}` : ` · ${row.weapon.damageDice}`}
                 </span>
               </div>
               {canThrow && showAttackControls && (
@@ -431,14 +438,7 @@ export default function AttackPanel({
               {showAttackControls && (
                 <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
                   <button
-                    onClick={() => attack(row, 'dis')}
-                    disabled={busy || geometryBlocked}
-                    className="rounded-sm border border-blood/50 px-2 py-1 text-xs text-blood hover:bg-blood/10 disabled:opacity-40"
-                  >
-                    Desv.
-                  </button>
-                  <button
-                    onClick={() => attack(row, 'none')}
+                    onClick={() => attack(row)}
                     disabled={busy || geometryBlocked}
                     className={`rounded-sm border px-3 py-1 text-xs disabled:opacity-40 ${
                       automaticEffects.advantage === 'adv'
@@ -453,13 +453,6 @@ export default function AttackPanel({
                       : automaticEffects.advantage === 'dis'
                         ? 'Atacar (desventaja)'
                         : 'Atacar'}
-                  </button>
-                  <button
-                    onClick={() => attack(row, 'adv')}
-                    disabled={busy || geometryBlocked}
-                    className="rounded-sm border border-moss px-2 py-1 text-xs text-bone/90 hover:bg-moss/20 disabled:opacity-40"
-                  >
-                    Vent.
                   </button>
                 </div>
               )}

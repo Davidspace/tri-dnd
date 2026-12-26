@@ -56,7 +56,10 @@ import {
 } from './services/concentration.js';
 import { attackNameEs } from './rules/attackNames.js';
 import { isBoardHealing } from './rules/healing.js';
-import { resourceLeft, resourcesFor, spendResource } from './services/classResources.js';
+import { resourceLeft, spendResource } from './services/classResources.js';
+import { feedRage, rageResistances } from './services/rage.js';
+import { rollGrantFor, rollGrants, setRollGrant, spendRollGrant, takeRollEdge } from './services/rollGrants.js';
+import { endRage, rollInspiration, useClassResource } from './services/useClassResource.js';
 import { applyHealing, healingBlock, vitalsOf } from './services/healing.js';
 import { computeFloorVision, hasLineOfSight, lineOfSightFor } from './services/vision.js';
 import {
@@ -88,7 +91,6 @@ import {
   trySpendActionForCombatant,
   trySpendEnemyMovement,
   trySpendMovement,
-  tryActionSurge,
   trySpendAttack,
   tryUseBonusAction,
   tryUseReaction,
@@ -128,7 +130,6 @@ import {
   abilityCheckBonus,
   abilityForCheck,
   characterSaveBonus,
-  checkDisadvantage,
   checkLabel,
   groupCheckSucceeds,
   skillCheckBonus,
@@ -317,6 +318,11 @@ function baseCombatantView(row, { isDm, round }) {
     // Ataques que le quedan de una acción de Atacar ya empezada.
     attacksLeft: row.attacks_left,
     surged: Boolean(row.surged),
+    attacked: Boolean(row.attacked),
+    flurryLeft: row.flurry_left,
+    // Público: la mesa entera ve al bárbaro fuera de sí.
+    raging: row.raging > 0,
+    rageRounds: row.raging,
     bonusUsed: Boolean(row.bonus_used),
     reactionAvailable: row.reaction_used_round !== round,
     dashed: Boolean(row.dashed),
@@ -476,6 +482,7 @@ function combatStateFor(campaignId, { isDm = false, userId = null } = {}) {
     enemyAiEnabled: Boolean(table?.enemy_ai_enabled),
     combatants: orderedCombatants(campaignId).map((r) => combatantView(r, { isDm, round })),
     opportunities: opportunitiesForViewer(campaignId, { isDm, userId }),
+    rollGrants: rollGrants(campaignId),
   };
 }
 
@@ -738,6 +745,7 @@ function savingThrowBonus(resolved, ability) {
     : abilityModifier(data?.[{ str: 'strength', dex: 'dexterity', con: 'constitution', int: 'intelligence', wis: 'wisdom', cha: 'charisma' }[ability]] ?? 10);
 }
 
+// Se llama al tirar: gasta la ventaja que el DM hubiera concedido.
 function savingThrowAdvantage(resolved, combatant, ability, { magical = true } = {}) {
   const conditions = parseConditions(combatant?.conditions);
   const monster = resolved.kind === 'marcador'
@@ -746,8 +754,9 @@ function savingThrowAdvantage(resolved, combatant, ability, { magical = true } =
   const magicResistance = magical && (monster?.special_abilities ?? []).some((feature) =>
     /magic resistance/i.test(feature.name ?? '')
   );
-  const advantage = magicResistance || (combatant?.stance === 'esquivar' && ability === 'dex');
-  const disadvantage = ability === 'dex' && conditions.includes('apresado');
+  const own = resolved.kind === 'personaje' ? takeRollEdge(resolved.character, ability) : {};
+  const advantage = Boolean(magicResistance || own.advantage || (combatant?.stance === 'esquivar' && ability === 'dex'));
+  const disadvantage = Boolean(own.disadvantage || (ability === 'dex' && conditions.includes('apresado')));
   if (advantage === disadvantage) return 'none';
   return advantage ? 'adv' : 'dis';
 }
@@ -864,12 +873,17 @@ function helperAdjacentTo(attackerCombatant, resolved) {
 }
 
 // La ayuda se gasta con el ataque al que dio ventaja (SRD: «el siguiente»).
-function consumeHelpIfUsed(attackerCombatant, effects) {
+function consumeHelpIfUsed(attackerCombatant, effects, characterId = attackerCombatant?.character_id) {
+  spendRollGrant(characterId);
   if (!attackerCombatant?.id || effects?.advantage !== 'adv') return;
   if (effects.advantageReasons.some((reason) => reason.startsWith('te ayuda'))) consumeHelp(attackerCombatant.id);
 }
 
-function attackEffectsFor(attackerCombatant, resolved, { melee, manualAdvantage, armorPenalty = false }) {
+// `characterId`: quien ataca puede no estar en el orden de combate.
+function attackEffectsFor(attackerCombatant, resolved, {
+  melee, manualAdvantage = 'none', armorPenalty = false, characterId = attackerCombatant?.character_id,
+}) {
+  const grant = rollGrantFor(characterId);
   const attackerConditions = parseConditions(attackerCombatant?.conditions);
   const targetConditions = parseConditions(resolved.combatant?.conditions);
   if (attackerCombatant?.kind === 'pj' && attackerCombatant?.downed && !attackerConditions.includes('inconsciente')) {
@@ -891,7 +905,8 @@ function attackEffectsFor(attackerCombatant, resolved, { melee, manualAdvantage,
     highGround: !melee && elevationAtToken(resolved.attackerToken) > elevationAtToken(resolved.token),
     ranged: !melee,
     longRange: Boolean(resolved.longRange),
-    manualAdvantage,
+    manualAdvantage: grant?.mode ?? manualAdvantage,
+    manualReason: grant?.reason ?? null,
     helpedBy: helperAdjacentTo(attackerCombatant, resolved),
   });
 }
@@ -1010,7 +1025,7 @@ function targetDamageProfile(resolved) {
       : creatureData(resolved);
   const conditions = parseConditions(resolved.combatant?.conditions);
   return {
-    resistances: data?.damage_resistances ?? [],
+    resistances: [...(data?.damage_resistances ?? []), ...(resolved.kind === 'personaje' ? rageResistances(resolved.character) : [])],
     vulnerabilities: data?.damage_vulnerabilities ?? [],
     immunities: data?.damage_immunities ?? [],
     petrified: conditions.includes('petrificado'),
@@ -1244,6 +1259,7 @@ function applyCombatDamage(campaignId, resolved, incoming, { source = 'attack', 
     const pjCombatant = db
       .prepare("SELECT * FROM combatants WHERE campaign_id = ? AND kind = 'pj' AND character_id = ?")
       .get(campaignId, resolved.character.id);
+    if (damage > 0) feedRage(pjCombatant?.id);
     if (damage > 0 && newHp <= 0) {
       const massive = isMassiveDamage({
         previousHp: prevHp,
@@ -1418,7 +1434,6 @@ export function setupSockets(io) {
     };
     const effects = attackEffectsFor(attacker, triggerResolved, {
       melee: true,
-      manualAdvantage: 'none',
     });
     if (effects.blocked) return { error: 'Las condiciones actuales impiden atacar' };
     const reaction = tryUseReaction(campaignId, attacker.id);
@@ -1435,6 +1450,7 @@ export function setupSockets(io) {
       actorName: attacker.name,
     });
     consumeHelpIfUsed(attacker, effects);
+    if (attacker.kind === 'pj' && resolved.token?.kind === 'enemigo') feedRage(attacker.id);
     const naturalCrit = attackRoll.crit;
     const hit = naturalCrit || (!attackRoll.fumble && attackRoll.total >= resolved.ac);
     const critical = hit && (naturalCrit || effects.autoCrit);
@@ -2674,7 +2690,7 @@ export function setupSockets(io) {
       const spend = trySpendAction(campaignId, character.id);
       if (!spend.ok) return cb?.({ error: spend.error });
 
-      const roll = buildPerceptionRoll(character);
+      const roll = buildPerceptionRoll(character, Math.random, takeRollEdge(character, 'wis').mode);
       const visibleCells = computeFloorVision({
         rooms,
         doors,
@@ -3866,48 +3882,17 @@ export function setupSockets(io) {
       cb?.({ ok: true });
     });
 
-    // Recursos de clase que se activan en el turno. Indomable no pasa por aquí:
+    // Recursos de clase que se activan en la mesa. Indomable no pasa por aquí:
     // se ofrece solo al fallar una salvación.
-    socket.on('combate:recurso-clase', ({ campaignId, characterId, resource }, cb) => {
+    socket.on('combate:recurso-clase', ({ campaignId, characterId, resource, option, amount, targetId }, cb) => {
       const membership = getMembership(campaignId, user.id);
       const character = membership && db
-        .prepare("SELECT * FROM characters WHERE id = ? AND campaign_id = ? AND kind = 'pj'").get(characterId, campaignId);
+        .prepare("SELECT id, user_id FROM characters WHERE id = ? AND campaign_id = ? AND kind = 'pj'").get(characterId, campaignId);
       if (!character) return cb?.({ error: 'Personaje no encontrado en esta campaña' });
       if (membership.role !== 'dm' && character.user_id !== user.id) return cb?.({ error: 'Ese personaje no es tuyo' });
-      const entry = resourcesFor(character).find(({ key }) => key === resource);
-      if (!entry || resource === 'indomable') return cb?.({ error: 'Tu personaje no tiene ese recurso' });
-      if (!entry.left) return cb?.({ error: `Ya has usado ${entry.label}. Vuelve con un descanso ${entry.rest}.` });
-
-      const target = { kind: 'personaje', name: character.name, character };
-      const active = db.prepare('SELECT combat_active FROM game_tables WHERE campaign_id = ?').get(campaignId)?.combat_active;
-      const combatant = db.prepare("SELECT id FROM combatants WHERE campaign_id = ? AND kind = 'pj' AND character_id = ?").get(campaignId, character.id);
-      if (resource === 'segundo-aliento') {
-        if (character.hp_current <= 0) return cb?.({ error: 'Estás inconsciente y no puedes actuar' });
-        const block = healingBlock(campaignId, target);
-        if (block) return cb?.({ error: block });
-        if (active && combatant) {
-          const spend = tryUseBonusAction(campaignId, combatant.id);
-          if (!spend.ok) return cb?.(spend);
-        }
-      } else {
-        const surge = tryActionSurge(campaignId, character.id);
-        if (!surge.ok) return cb?.(surge);
-      }
-      spendResource(character.id, resource);
-      if (resource === 'segundo-aliento') {
-        const { roll } = buildServerDamageRoll({
-          components: [{ dice: `1d10 + ${character.level}` }], label: entry.label, actorName: character.name,
-        });
-        postRollMessage(campaignId, roll, { userId: user.id });
-        const { healed } = applyHealing(campaignId, target, roll.total);
-        postSystemMessage(campaignId, `${character.name} usa ${entry.label} y recupera ${healed} PG.`);
-        notifyCampaignMap(campaignId);
-      } else {
-        postSystemMessage(campaignId, `${character.name} usa ${entry.label}: tiene otra acción este turno.`);
-      }
-      notifyCharacter(campaignId, character.id);
-      broadcastCombat(campaignId);
-      cb?.({ ok: true });
+      if (resource === 'inspiracion-recibida') return cb?.(rollInspiration(user.id, character.id));
+      if (resource === 'furia' && option === 'terminar') return cb?.(endRage(user.id, character.id));
+      cb?.(useClassResource(user.id, { characterId: character.id, resource, option, amount, targetId }));
     });
 
     // Pone o quita una condición de combate a un combatiente (envenenado,
@@ -4466,7 +4451,7 @@ export function setupSockets(io) {
           attackerToken,
           distance: gridDistance(attackerToken, targetForAttack.token),
           longRange: false,
-        }, { melee: attackType === 'melee', manualAdvantage: 'none' });
+        }, { melee: attackType === 'melee', characterId: character.id });
         if (attackEffects.blocked) {
           return cb?.({ error: 'Las condiciones actuales impiden lanzar este ataque' });
         }
@@ -4514,7 +4499,7 @@ export function setupSockets(io) {
           caster = caster && db.prepare('SELECT * FROM combatants WHERE id = ?').get(caster.id);
           attackEffects = attackEffectsFor(caster, {
             ...next, attackerToken, distance: gridDistance(attackerToken, next.token), longRange: false,
-          }, { melee: attackType === 'melee', manualAdvantage: 'none' });
+          }, { melee: attackType === 'melee', characterId: character.id });
         }
         const outcomes = [];
         let damageRoll = null;
@@ -4529,7 +4514,7 @@ export function setupSockets(io) {
             label: `${shown.name} — ataque de conjuro`,
             actorName: character.name,
           });
-          consumeHelpIfUsed(caster, attackEffects);
+          consumeHelpIfUsed(caster, attackEffects, character.id);
           const naturalCrit = attackRoll.crit;
           const hit = naturalCrit || (!attackRoll.fumble && attackRoll.total >= targetForAttack.ac);
           spellAttackCritical = hit && (naturalCrit || attackEffects.autoCrit);
@@ -4577,7 +4562,6 @@ export function setupSockets(io) {
               ['str', 'dex'].includes(saveAbility) &&
               conditions.some((condition) => ['paralizado', 'aturdido', 'inconsciente'].includes(condition));
             const saveBonus = savingThrowBonus({ ...resolved, combatant: targetCombatant }, saveAbility);
-            const saveAdvantage = savingThrowAdvantage(resolved, targetCombatant, saveAbility);
             const saveLabel = `Salvación de ${SAVE_LABELS[saveAbility] ?? saveAbility.toUpperCase()} contra ${data.name}`;
             const entry = {
               target: { ...resolved, combatant: targetCombatant },
@@ -4587,7 +4571,12 @@ export function setupSockets(io) {
             };
             outcomes.push(entry);
             const buildSave = () =>
-              buildServerD20Roll({ bonus: saveBonus, advantage: saveAdvantage, label: saveLabel, actorName: resolved.name });
+              buildServerD20Roll({
+                bonus: saveBonus,
+                advantage: savingThrowAdvantage(resolved, targetCombatant, saveAbility),
+                label: saveLabel,
+                actorName: resolved.name,
+              });
             // La salvación de un PJ la firma su jugador: es él quien ha pulsado
             const saveAuthor = resolved.kind === 'personaje' ? resolved.character.user_id ?? user.id : user.id;
             const publishSave = (saveRoll) => {
@@ -4764,7 +4753,7 @@ export function setupSockets(io) {
 
     // El cliente tira el d20 (mismos dados que el resto de la app) y el
     // servidor decide el impacto contra la CA, que el jugador nunca ve.
-    socket.on('combate:atacar', ({ campaignId, characterId, target, weaponId, thrown, manualAdvantage, roll }, cb) => {
+    socket.on('combate:atacar', ({ campaignId, characterId, target, weaponId, thrown, roll }, cb) => {
       const membership = getMembership(campaignId, user.id);
       if (!membership) return cb?.({ error: 'No perteneces a esta campaña' });
       const checked = validateCombatEvent({ campaignId, characterId, roll, user, membershipRole: membership.role });
@@ -4784,7 +4773,7 @@ export function setupSockets(io) {
       });
       const effects = attackEffectsFor(attackerCombatant, resolved, {
         melee: weaponData.melee,
-        manualAdvantage,
+        characterId: checked.character.id,
         armorPenalty,
       });
       const modeCheck = validateAttackMode(roll, effects);
@@ -4792,10 +4781,11 @@ export function setupSockets(io) {
 
       // Atacar (tirada + daño) es la acción del turno: se gasta aquí, ya
       // validado el objetivo, para no penalizar un intento inválido
-      const actionSpend = trySpendAttack(campaignId, checked.character, { loading: weaponData.loading });
+      const actionSpend = trySpendAttack(campaignId, checked.character, { loading: weaponData.loading, unarmed: weaponData.id === 'desarmado' });
       if (!actionSpend.ok) return cb?.({ error: actionSpend.error });
       // La ayuda recibida se gasta con este ataque si le dio ventaja
-      consumeHelpIfUsed(attackerCombatant, effects);
+      consumeHelpIfUsed(attackerCombatant, effects, checked.character.id);
+      if (resolved.token?.kind === 'enemigo') feedRage(attackerCombatant?.id);
 
       const naturalCrit = Boolean(roll.crit);
       const hit = naturalCrit || (!roll.fumble && Number(roll.total) >= resolved.ac);
@@ -5174,6 +5164,14 @@ export function setupSockets(io) {
     // El DM pide una tirada: prueba de característica, de habilidad o
     // salvación, a unos PJ o a todo el grupo, con CD opcional (oculta salvo
     // que la revele) y, si es de grupo, con el resultado colectivo al final.
+    // Ventaja o desventaja para la próxima tirada: la decide el DM, o quien
+    // juega en solitario. `modo` null la retira.
+    socket.on('tirada:conceder', ({ campaignId, characterId, modo = null } = {}, cb) => {
+      const membership = getMembership(campaignId, user.id);
+      if (!membership) return cb?.({ error: 'No perteneces a esta campaña' });
+      cb?.(setRollGrant({ campaignId, characterId: Number(characterId), mode: modo, user, role: membership.role }));
+    });
+
     socket.on('tirada:pedir', ({
       campaignId,
       tipo,
@@ -5244,8 +5242,7 @@ export function setupSockets(io) {
               : null;
             const helped = tipo === 'prueba' && Boolean(current?.help_from_id);
             if (helped) db.prepare('UPDATE combatants SET help_from_id = NULL WHERE id = ?').run(combatant.id);
-            const disadvantage = checkDisadvantage(character, ability);
-            const advantage = helped && !disadvantage ? 'adv' : disadvantage && !helped ? 'dis' : 'none';
+            const advantage = takeRollEdge(character, ability, { helped }).mode;
             return buildServerD20Roll({ bonus, advantage, label, actorName: character.name });
           },
           evaluar: (roll) => (dc == null ? null : roll.total >= dc),

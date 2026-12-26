@@ -2,12 +2,18 @@ import StatTooltip from '../../../components/StatTooltip.jsx';
 import { play } from '../../../lib/sfx/index.js';
 import { HOTBAR_KEYS, weaponKey } from '../domain/shortcuts.js';
 import { rangeLabel, targetRangeState } from '../domain/weaponSlots.js';
+import { rageText, resourceReason, usesLabel, usesText } from '../domain/classResources.js';
+import { flurryOnly } from '../domain/attackFlow.js';
 import { boardSpells, usableItems, vitality } from '../domain/hud.js';
 import { HudIcon, ConditionIcon } from '../icons/HudIcon.jsx';
 import HudSlot, { useSlotKeys } from './HudSlot.jsx';
 import TurnResources from './TurnResources.jsx';
 import EffectHistory from './EffectHistory.jsx';
 import './tactical-hud.css';
+
+const SHORT_NAMES = {
+  'segundo-aliento': 'Aliento', oleada: 'Oleada', furia: 'Furia', ki: 'Ki', inspiracion: 'Inspirar', canalizar: 'Canalizar', imposicion: 'Manos',
+};
 
 function DeathSaveDots({ saves }) {
   return (
@@ -36,7 +42,7 @@ function DeathSaveDots({ saves }) {
 export default function PlayerHud({
   token, combatant, control, combatActive, isMyTurn, round, character, characterId,
   canSeeNotes, canSearchTraps, searching, onSearchTraps, canHelp, weapons = [],
-  aimingWeaponId, onAimWeapon, target, onEndTurn, onSpecialAction, onDeathSave, onClassResource,
+  aimingWeaponId, onAimWeapon, target, onEndTurn, onSpecialAction, onDeathSave, onClassResource, resourceOpen,
   onOpenSheet, onOpenInventory, onOpenSpells, onOpenNotes, notice, onNotice,
   hurtKey, panelOpen, shortcutsEnabled, hasToken, characterError,
 }) {
@@ -77,23 +83,29 @@ export default function PlayerHud({
       icon: w.unarmed ? 'desarmado' : w.geometry.ranged ? 'distancia' : 'melee',
       active: w.id === aimingWeaponId, tone: 'weapon',
       hint: `${rangeLabel(w.geometry)} · ${w.attackBonus >= 0 ? '+' : ''}${w.attackBonus} al ataque · ${w.damageLabel}. Elige un objetivo.`,
-      reason: missingToken || control.attack.message, run: () => onAimWeapon(w.id),
+      reason: missingToken || control.attack.message || (!w.unarmed && flurryOnly(combatant) ? 'La Ráfaga es solo con golpes desarmados.' : null),
+      run: () => onAimWeapon(w.id),
     })),
     special('correr', 'Correr', Boolean(combatant.dashed), 'Gasta la acción para ganar movimiento.'),
     special('esquivar', 'Esquivar', combatant.stance === 'esquivar', 'Gasta la acción para esquivar ataques.'),
     special('destrabarse', 'Destrabar', combatant.stance === 'destrabarse', 'Gasta la acción para moverte sin provocar ataques de oportunidad.'),
     combatant.kind !== 'enemigo' && special('ayudar', 'Ayudar', false, 'Gasta la acción para dar ventaja a un aliado.'),
     // Los usos los lleva la ficha. Indomable no se pulsa: aparece al fallar una salvación.
-    ...(character?.class_resources ?? []).filter(({ key }) => key !== 'indomable').map(({ key, label, left, max, rest }) => ({
-      key, label, caption: key === 'oleada' ? 'Oleada' : 'Aliento', tone: 'action', used: !left, count: `${left}/${max}`,
-      hint: key === 'oleada' ? 'Gana otra acción en este turno.' : 'Acción adicional. Recupera 1d10 + tu nivel en PG.',
-      reason: !left ? `Ya la has usado. Vuelve con un descanso ${rest}.`
-        : act.reason && act.reason !== 'accion-gastada' ? act.message
-          : key === 'oleada' ? (!gated ? blocked : combatant.surged ? 'Solo una vez por turno.' : !combatant.actionUsed ? 'Todavía tienes tu acción. Úsala antes.' : null)
-            : hp >= max ? 'Tienes todos tus puntos de golpe.'
-              : gated && combatant.bonusUsed ? 'Ya has usado tu acción adicional.' : null,
-      run: () => onClassResource(key),
-    })),
+    ...(character?.class_resources ?? []).filter(({ key }) => key !== 'indomable').map((entry, index) => {
+      const raging = entry.key === 'furia' && combatant.raging;
+      return {
+        key: entry.key, shortcut: HOTBAR_KEYS[`clase-${index + 1}`], label: raging ? 'En furia' : entry.label,
+        caption: raging ? 'En furia' : SHORT_NAMES[entry.key], tone: 'action', count: usesLabel(entry),
+        active: raging || resourceOpen === entry.key, used: !entry.unlimited && !entry.left && !raging,
+        hint: `${usesText(entry)}. ${raging ? `${rageText(combatant.rageRounds)} Pulsa para dejarla.` : entry.hint}`,
+        reason: resourceReason(entry, { gated, act, combatant, hp, max }),
+        run: () => onClassResource(entry),
+      };
+    }),
+    character?.inspiration_die && {
+      key: 'inspiracion-recibida', label: 'Usar inspiración', caption: 'Inspirado', tone: 'spell', count: `1d${character.inspiration_die}`,
+      hint: `Tira 1d${character.inspiration_die} y súmalo a un ataque, prueba o salvación.`, run: () => onClassResource({ key: 'inspiracion-recibida' }),
+    },
     canSearchTraps && {
       key: 'buscar', label: 'Buscar trampas', caption: 'Buscar', tone: 'action',
       reason: searching ? 'Buscando…' : act.message, hint: 'Usa Percepción para buscar trampas.', run: onSearchTraps,

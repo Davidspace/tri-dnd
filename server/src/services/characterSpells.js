@@ -2,6 +2,7 @@
 // tablero (sockets.js) y la ficha (routes/characters.js).
 import { db } from '../db.js';
 import { abilityModifier, proficiencyBonus } from './concentration.js';
+import { isRaging } from './rage.js';
 import { spellDamageParts } from './spellAreas.js';
 
 const SPELLCASTING_FALLBACK = {
@@ -21,6 +22,7 @@ export function spellDataForCharacter(character, spellIndex) {
   const spellbook = jsonValue(character.spells, { known: [], prepared: [] });
   const known = (spellbook.known ?? []).find((spell) => spell.index === spellIndex);
   if (!known) return { error: 'Ese conjuro no está en la ficha' };
+  if (isRaging(character)) return { error: 'No puedes lanzar conjuros en furia' };
 
   let row;
   if (String(spellIndex).startsWith('custom:')) {

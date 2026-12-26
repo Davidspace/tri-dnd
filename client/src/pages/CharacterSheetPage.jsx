@@ -6,8 +6,7 @@ import {
   SKILLS,
   SCHOOL_NAMES,
   DAMAGE_TYPE_NAMES,
-  abilityModifier,
-  proficiencyBonus,
+  CLASS_NAMES,
   formatModifier,
   saveBonus,
   skillBonus,
@@ -16,12 +15,13 @@ import {
   spellcastingAbility,
 } from '../lib/dnd.js';
 import { rollAttack, rollDie } from '../lib/dice.js';
-import { armorPenaltyAppliesTo, wearingUnproficientArmor } from '../lib/proficiency.js';
+import { abilityEdge, wearingUnproficientArmor } from '../lib/proficiency.js';
 import { uploadCharacterAvatar, generateCharacterAvatar, removeCharacterAvatar } from '../lib/characterAvatar.js';
 import { useCharacter } from '../hooks/useCharacter.js';
 import { useDice } from '../store/dice.js';
 import { useRoom } from '../store/socket.js';
 import SpellCast from '../components/SpellCast.jsx';
+import ClassResources from '../components/ClassResources.jsx';
 import SpellSlots from '../components/SpellSlots.jsx';
 import SrdPicker from '../components/SrdPicker.jsx';
 import { knownSpell } from '../lib/spellChoices.js';
@@ -42,8 +42,16 @@ import {
   raceAutomaticSkills,
   racialAbilityBonuses,
 } from '../lib/wizard.js';
-import { availableSlotsFor, computeArmorClass, equipItem, inventoryItemFromEntry, SLOT_LABELS } from '../lib/equipment.js';
+import { computeArmorClass, equipItem, inventoryItemFromEntry } from '../lib/equipment.js';
+import { itemFinish, itemIcon, resolveSheetTab } from '../lib/sheetView.js';
+import HeroPanel from '../components/sheet/HeroPanel.jsx';
+import AbilityRow from '../components/sheet/AbilityRow.jsx';
+import EquipmentPanel from '../components/sheet/EquipmentPanel.jsx';
+import { SheetPanel, SheetTabs } from '../components/sheet/SheetTabs.jsx';
+import { HudIcon } from '../features/tactical-map/icons/HudIcon.jsx';
+import { NightScene } from '../features/main-menu/GameArt.jsx';
 import '../components/wizard/wizard.css';
+import '../components/sheet/sheet.css';
 
 const inputClass =
   'rounded-sm border border-bone/20 bg-night-950 px-2 py-1.5 text-bone focus:border-gold focus:outline-none disabled:opacity-60';
@@ -95,9 +103,9 @@ function SrdCustomSelect({ value, options, disabled, onChange }) {
 
 function Card({ title, action, children }) {
   return (
-    <section className="rounded-md border border-gold/15 bg-night-900 p-4">
-      <div className="mb-3 flex items-center justify-between">
-        <h2 className="font-display text-lg tracking-wide text-gold">{title}</h2>
+    <section className="sheet-card">
+      <div className="sheet-card-head">
+        <h2>{title}</h2>
         {action}
       </div>
       {children}
@@ -152,6 +160,26 @@ export default function CharacterSheetPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const returnTarget = resolveCharacterReturn(searchParams);
   const [tutorialOpen, setTutorialOpen] = useState(false);
+  // La sección va en la URL para que recargar o compartir la ficha la conserve.
+  const tab = resolveSheetTab(searchParams.get('seccion'));
+
+  function openTab(next) {
+    setSearchParams((current) => {
+      const params = new URLSearchParams(current);
+      params.set('seccion', next);
+      return params;
+    }, { replace: true });
+  }
+
+  function editDetails() {
+    openTab('historia');
+    // El panel deja de estar oculto en el siguiente pintado.
+    requestAnimationFrame(() => requestAnimationFrame(() => {
+      const name = document.getElementById('ficha-nombre');
+      name?.focus({ preventScroll: true });
+      name?.scrollIntoView({ block: 'center' });
+    }));
+  }
 
   useEffect(() => {
     api('/campaigns').then(({ campaigns }) => setCampaigns(campaigns)).catch(() => {});
@@ -286,13 +314,11 @@ export default function CharacterSheetPage() {
   // Llevar armadura o escudo sin competencia da desventaja en TODA prueba y
   // salvación de FUE o DES, no solo en los ataques (regla 2014). Se aplica
   // aquí y se dice en la propia etiqueta de la tirada, para que en la mesa se
-  // vea de dónde sale.
+  // vea de dónde sale. La furia del bárbaro, al revés: ventaja en FUE.
   function rollCheck(label, bonus, { kind = 'check', ability = null } = {}) {
-    const penalizada = ability ? armorPenaltyAppliesTo(char, ability) : false;
     onRoll({
       ...rollAttack(bonus, {
-        advantage: penalizada ? 'disadvantage' : 'none',
-        label: penalizada ? `${label} (desventaja: armadura sin competencia)` : label,
+        ...(ability ? abilityEdge(char, ability, label) : { label }),
         actorName: char.name,
       }),
       kind,
@@ -340,7 +366,6 @@ export default function CharacterSheetPage() {
     ...(raceDetail?.custom_features ?? []).map((feature) => ({ ...feature, source: 'Raza' })),
   ];
 
-  const prof = proficiencyBonus(char.level);
   const weapons = char.inventory.filter((i) => i.weapon && (i.slot === 'mano-principal' || i.slot === 'mano-secundaria'));
   const armorPenalty = wearingUnproficientArmor(char);
   const preparedSet = new Set(char.spells.prepared ?? []);
@@ -503,23 +528,27 @@ export default function CharacterSheetPage() {
 
   const saveLabels = { saved: 'Guardado ✓', pending: 'Cambios sin guardar…', saving: 'Guardando…', error: 'Error al guardar' };
 
+  const canLevelUp = editable && Boolean(leveling?.canLevelUp && leveling.preview);
+  const heroTitle = [
+    classes.find((entry) => entry.index === char.class_index)?.name ?? CLASS_NAMES[char.class_index],
+    races.find((entry) => entry.index === char.race_index)?.name,
+  ].filter(Boolean).join(' · ') || 'Aventurero';
+
   return (
     <div className="character-sheet min-h-full bg-night-950">
-    <div className="mx-auto max-w-3xl space-y-4 p-4 pb-24 text-bone">
-      {/* Cabecera */}
-      <div className="flex items-center justify-between">
-        <Link to={returnTarget?.to ?? '/personajes'} className="font-display text-sm text-gold/80 hover:text-gold">
+    <div className="sheet-backdrop" aria-hidden="true"><NightScene /></div>
+    <div className="sheet-frame text-bone">
+      <header className="sheet-top">
+        <Link to={returnTarget?.to ?? '/personajes'}>
           ← {returnTarget?.label ?? 'Personajes'}
         </Link>
         <div className="flex items-center gap-3">
-          <button onClick={() => setTutorialOpen(true)} className="text-xs text-gold/70 underline decoration-dotted hover:text-gold">
-            Ayuda
-          </button>
-          <span className={`text-xs ${saveState === 'error' ? 'text-blood' : 'text-bone/50'}`}>
+          <button type="button" onClick={() => setTutorialOpen(true)}>Ayuda</button>
+          <span role="status" className={`text-sm ${saveState === 'error' ? 'text-blood' : 'text-bone/65'}`}>
             {editable ? saveLabels[saveState] : 'Solo lectura'}
           </span>
         </div>
-      </div>
+      </header>
 
       {char.status === 'draft' && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-ochre/40 bg-ochre/10 p-3 text-sm">
@@ -535,669 +564,537 @@ export default function CharacterSheetPage() {
         </div>
       )}
 
-      <Card title="Personaje">
-        <div className="mb-4">
-          <CharacterAvatarPanel
-            avatarUrl={char.avatar_path}
-            editable={editable}
-            busy={avatarBusy}
-            error={avatarError}
-            onUpload={handleAvatarUpload}
-            onGenerate={handleAvatarGenerate}
-            onRemove={handleAvatarRemove}
+      <div className="sheet-layout">
+        <HeroPanel
+          char={char}
+          title={heroTitle}
+          armorClass={derivedAc}
+          campaign={campaigns.find((entry) => entry.id === char.campaign_id)}
+          readOnly={ro}
+          patch={patch}
+          canLevelUp={canLevelUp}
+          onLevelUp={() => setLevelUpOpen(true)}
+          onEdit={editDetails}
+        />
+
+        <div className="sheet-main">
+          <AbilityRow
+            char={char}
+            readOnly={ro}
+            base={baseAbilities}
+            racial={abilityBonuses}
+            improvements={abilityImprovements}
+            onRoll={(name, modifier, ability) => rollCheck(`Prueba de ${name}`, modifier, { ability })}
+            onChange={changeAbility}
           />
-        </div>
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-          <label className="col-span-2 flex flex-col gap-1">
-            <span className="text-xs uppercase tracking-wider text-bone/50">Nombre</span>
-            <input
-              value={char.name}
-              disabled={ro}
-              onChange={(e) => patch({ name: e.target.value })}
-              className={`${inputClass} font-display text-lg`}
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-xs uppercase tracking-wider text-bone/50">Clase</span>
-            <SrdCustomSelect
-              value={char.class_index}
-              options={classes}
-              disabled={ro}
-              onChange={changeClass}
-            />
-          </label>
-          <label className="flex flex-col gap-1">
-            <span className="text-xs uppercase tracking-wider text-bone/50">Raza</span>
-            <SrdCustomSelect
-              value={char.race_index}
-              options={races}
-              disabled={ro}
-              onChange={changeRace}
-            />
-          </label>
-          {/* Fase D: el nivel de un PJ lo concede el DM por milestone; solo
-              las fichas del DM (jefe, enemigo, PNJ) lo llevan a mano. */}
-          {char.kind === 'boss' ? (
-            <NumberField label="Nivel" value={char.level} min={1} max={20} disabled={ro} onChange={(v) => patch({ level: v })} />
-          ) : (
-            <div className="flex flex-col gap-1">
-              <span className="text-xs uppercase tracking-wider text-bone/50">Nivel</span>
-              <span className="rounded-sm border border-bone/10 bg-night-950 px-2 py-1.5 text-center font-mono text-bone">
-                {char.level}
-              </span>
-              {!ro && leveling?.canLevelUp && (
-                <button
-                  onClick={() => setLevelUpOpen(true)}
-                  className="rounded-sm bg-gold px-2 py-1 font-display text-xs tracking-wide text-night-950 hover:bg-gold/90"
-                >
-                  Subir de nivel
-                </button>
-              )}
-              {!ro && !leveling?.canLevelUp && (
-                <span className="text-[0.65rem] text-bone/40">
-                  {char.campaign_id
-                    ? `Tu DM ha concedido hasta el ${leveling?.grantedLevel ?? char.level}.`
-                    : 'Sin campaña no hay quien conceda niveles.'}
-                </span>
-              )}
-            </div>
+
+          <SheetTabs active={tab} onChange={openTab} />
+
+          {armorPenalty && (
+            <p className="sheet-warning">
+              Llevas armadura o escudo sin competencia: desventaja en pruebas, salvaciones y ataques de
+              Fuerza o Destreza, y no puedes lanzar conjuros mientras la lleves.
+            </p>
           )}
-          <div className="flex flex-col gap-1">
-            <StatTooltip stat="competencia" className="text-xs uppercase tracking-wider text-bone/50">
-              Competencia
-            </StatTooltip>
-            <span className="rounded-sm border border-bone/10 bg-night-950 px-2 py-1.5 text-center font-mono text-gold">
-              {formatModifier(prof)}
-            </span>
-          </div>
-          <label className="col-span-2 flex flex-col gap-1">
-            <span className="text-xs uppercase tracking-wider text-bone/50">Campaña</span>
-            <select
-              value={char.campaign_id ?? ''}
-              disabled={ro}
-              onChange={(e) => patch({ campaign_id: e.target.value ? Number(e.target.value) : null })}
-              className={inputClass}
-            >
-              <option value="">Sin campaña</option>
-              {campaigns.map((c) => (
-                <option key={c.id} value={c.id}>{c.name}</option>
-              ))}
-            </select>
-          </label>
-        </div>
-      </Card>
-
-      {/* Vitales */}
-      <Card title="Vitales">
-        <div className="grid grid-cols-3 gap-3 sm:grid-cols-6">
-          <div className="col-span-3 rounded-sm border border-blood/40 bg-blood/5 p-2">
-            <StatTooltip stat="hp" as="div" className="mb-1 text-center text-xs uppercase tracking-wider text-bone/50">
-              Puntos de golpe
-            </StatTooltip>
-            <div className="flex items-center justify-center gap-2">
-              <button
-                onClick={() => patch({ hp_current: Math.max(0, char.hp_current - 1) })}
-                disabled={ro}
-                className="h-8 w-8 rounded-sm border border-blood/50 text-blood hover:bg-blood/15 disabled:opacity-40"
-                aria-label="Restar HP"
-              >
-                −
-              </button>
-              <span className="font-mono text-2xl">
-                <input
-                  type="number"
-                  value={char.hp_current}
-                  disabled={ro}
-                  min="0"
-                  onChange={(e) => patch({ hp_current: Math.max(0, parseInt(e.target.value, 10) || 0) })}
-                  className="w-16 border-none bg-transparent text-center font-mono text-2xl text-bone focus:outline-none"
-                />
-                <span className="text-bone/40">/</span>
-                <input
-                  type="number"
-                  value={char.hp_max}
-                  disabled={ro}
-                  onChange={(e) => patch({ hp_max: Math.max(0, parseInt(e.target.value, 10) || 0) })}
-                  className="w-14 border-none bg-transparent text-center font-mono text-lg text-bone/70 focus:outline-none"
-                />
-              </span>
-              <button
-                onClick={() => patch({ hp_current: Math.min(char.hp_max, char.hp_current + 1) })}
-                disabled={ro}
-                className="h-8 w-8 rounded-sm border border-moss text-bone/90 hover:bg-moss/20 disabled:opacity-40"
-                aria-label="Sumar HP"
-              >
-                +
-              </button>
-            </div>
-          </div>
-          <NumberField stat="hp-temp" label="HP temp." value={char.hp_temp} disabled={ro} onChange={(v) => patch({ hp_temp: v })} />
-          {char.kind === 'boss' ? (
-            <NumberField stat="ca" label="CA" value={char.ac} max={40} disabled={ro} onChange={(v) => patch({ ac: v })} />
-          ) : (
-            <div className="flex flex-col gap-1">
-              <StatTooltip stat="ca" className="text-xs uppercase tracking-wider text-bone/50">CA</StatTooltip>
-              <span className="rounded-sm border border-bone/10 bg-night-950 px-2 py-1.5 text-center font-mono text-bone">
-                {derivedAc}
-              </span>
-              {!ro && (
-                <label className="flex items-center gap-1 text-[0.65rem] text-bone/50">
-                  <input
-                    type="checkbox"
-                    checked={char.ac_override != null}
-                    onChange={(e) => patch({ ac_override: e.target.checked ? derivedAc : null })}
-                    className="accent-gold"
-                  />
-                  Forzar manualmente
-                </label>
-              )}
-              {!ro && char.ac_override != null && (
-                <input
-                  type="number"
-                  value={char.ac_override}
-                  min={0}
-                  max={40}
-                  onChange={(e) => patch({ ac_override: Math.max(0, Math.min(40, parseInt(e.target.value, 10) || 0)) })}
-                  className="w-full rounded-sm border border-gold/30 bg-night-950 px-2 py-1 text-center font-mono text-xs text-gold"
-                />
-              )}
-            </div>
+          {lastRoll && (
+            <div className="sheet-roll"><RollCard roll={lastRoll} /></div>
           )}
-          <NumberField stat="velocidad" label="Velocidad" value={char.speed} max={300} disabled={ro} onChange={(v) => patch({ speed: v })} />
-          <NumberField
-            stat="darkvision"
-            label="Visión oscuridad"
-            value={char.darkvision}
-            max={30}
-            disabled={ro}
-            onChange={(v) => patch({ darkvision: v })}
-          />
-        </div>
 
-        {/* Dados de golpe (Fase F): la mitad del descanso corto que decide
-            cada jugador. El servidor comprueba cuántos quedan y cuánto curan. */}
-        {rest && (
-          <div className="mt-3 flex flex-wrap items-center gap-3 border-t border-bone/10 pt-3">
-            <div>
-              <StatTooltip stat="dados-de-golpe" className="text-xs uppercase tracking-wider text-bone/50">
-                Dados de golpe
-              </StatTooltip>
-              <p className="font-mono text-bone">
-                {rest.available}/{rest.total} <span className="text-bone/50">d{rest.hitDie}</span>
-              </p>
-            </div>
-            {!ro && (
-              <button
-                onClick={spendHitDie}
-                disabled={rest.available === 0 || char.hp_current >= char.hp_max || hitDiceBusy}
-                title={
-                  rest.available === 0
-                    ? 'No te quedan dados de golpe: recupéralos con un descanso largo'
-                    : char.hp_current >= char.hp_max
-                      ? 'Ya estás a tope de PG'
-                      : 'Gasta un dado de golpe para curarte (descanso corto)'
-                }
-                className="rounded-sm border border-moss px-3 py-1.5 text-sm text-bone/90 hover:bg-moss/20 disabled:opacity-40"
-              >
-                {hitDiceBusy ? 'Curando…' : `Gastar 1d${rest.hitDie}`}
-              </button>
-            )}
-            {hitDiceResult && <span className="text-xs text-moss">{hitDiceResult}</span>}
-          </div>
-        )}
-      </Card>
-
-      {/* Características */}
-      <Card title="Características">
-        <div className="grid grid-cols-3 gap-2 sm:grid-cols-6">
-          {ABILITIES.map((a) => {
-            const score = char.abilities[a.key];
-            const mod = abilityModifier(score);
-            return (
-              <div key={a.key} className="rounded-sm border border-bone/10 bg-night-950/50 p-2 text-center">
-                <button
-                  onClick={() => rollCheck(`Prueba de ${a.name}`, mod, { ability: a.key })}
-                  className="w-full font-display text-xs uppercase tracking-wider text-gold/90 hover:text-gold"
-                  title={`Tirar prueba de ${a.name}`}
-                >
-                  {a.short}
-                </button>
-                <input
-                  type="number"
-                  min={1}
-                  max={30}
-                  value={score}
-                  disabled={ro}
-                  onChange={(e) => changeAbility(a.key, parseInt(e.target.value, 10) || 10)}
-                  className="w-full border-none bg-transparent text-center font-mono text-xl text-bone focus:outline-none"
-                />
-                {baseAbilities && ((abilityBonuses[a.key] ?? 0) !== 0 || (abilityImprovements[a.key] ?? 0) > 0) && (
-                  <p className="whitespace-nowrap text-[10px] text-gold/65">
-                    {baseAbilities[a.key]} base
-                    {(abilityBonuses[a.key] ?? 0) !== 0 &&
-                      ` ${(abilityBonuses[a.key] ?? 0) > 0 ? '+' : '−'} ${Math.abs(abilityBonuses[a.key])} raza`}
-                    {(abilityImprovements[a.key] ?? 0) > 0 && ` + ${abilityImprovements[a.key]} mejora`}
-                  </p>
-                )}
-                <StatTooltip stat={a.key} as="div" className="font-mono text-sm text-bone/60">
-                  {formatModifier(mod)}
-                </StatTooltip>
-              </div>
-            );
-          })}
-        </div>
-      </Card>
-
-      {(automaticRaceSkills.length > 0 ||
-        (raceDetail?.damage_resistances ?? []).length > 0 ||
-        (raceDetail?.senses ?? []).length > 0 ||
-        raceDetail?.speed != null) && (
-        <Card title="Efectos de raza">
-          <div className="flex flex-wrap gap-1.5">
-            {raceDetail?.speed != null && (
-              <span className="rounded-sm border border-gold/25 bg-gold/5 px-2 py-1 text-xs text-bone/75">
-                Velocidad {raceDetail.speed} pies
-              </span>
-            )}
-            {automaticRaceSkills.map((skillIndex) => (
-              <span key={`skill-${skillIndex}`} className="rounded-sm border border-moss/40 bg-moss/10 px-2 py-1 text-xs text-bone/75">
-                Competencia: {SKILLS.find((skill) => skill.index === skillIndex)?.name ?? skillIndex}
-              </span>
-            ))}
-            {(raceDetail?.damage_resistances ?? []).map((damageType) => (
-              <span key={`resistance-${damageType}`} className="rounded-sm border border-ember/30 bg-ember/5 px-2 py-1 text-xs text-bone/75">
-                Resistencia: {DAMAGE_TYPE_NAMES[damageType] ?? damageType}
-              </span>
-            ))}
-            {(raceDetail?.senses ?? []).map((sense) => (
-              <span key={`sense-${sense}`} className="rounded-sm border border-bone/20 px-2 py-1 text-xs text-bone/70">
-                Sentido: {sense}
-              </span>
-            ))}
-          </div>
-          <p className="mt-2 text-xs text-bone/45">
-            Estos efectos proceden de la raza seleccionada; las resistencias también se aplican al resolver daño en la mesa.
-          </p>
-        </Card>
-      )}
-
-      {/* Salvaciones y habilidades */}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Card title="Salvaciones">
-          <ul className="space-y-1">
-            {ABILITIES.map((a) => {
-              const bonus = saveBonus(char, a.key);
-              return (
-                <li key={a.key} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={char.save_proficiencies.includes(a.key)}
-                    disabled={ro}
-                    onChange={(e) =>
-                      patch({
-                        save_proficiencies: e.target.checked
-                          ? [...char.save_proficiencies, a.key]
-                          : char.save_proficiencies.filter((k) => k !== a.key),
-                      })
-                    }
-                    className="accent-gold"
-                  />
-                  <button
-                    onClick={() => rollCheck(`Salvación de ${a.name}`, bonus, { ability: a.key })}
-                    className="flex flex-1 items-baseline justify-between rounded-sm px-1 py-0.5 text-left hover:bg-gold/10"
-                  >
-                    <StatTooltip {...saveStat(a.name)} focusable={false} className="text-sm">
-                      {a.name}
-                    </StatTooltip>
-                    <span className="font-mono text-sm text-bone/80">{formatModifier(bonus)}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
-
-        <Card title="Habilidades">
-          <ul className="space-y-1">
-            {SKILLS.map((sk) => {
-              const bonus = skillBonus(rulesChar, sk);
-              const automatic = automaticRaceSkills.includes(sk.index);
-              return (
-                <li key={sk.index} className="flex items-center gap-2">
-                  <input
-                    type="checkbox"
-                    checked={rulesChar.skill_proficiencies.includes(sk.index)}
-                    disabled={ro || automatic}
-                    onChange={(e) =>
-                      patch({
-                        skill_proficiencies: e.target.checked
-                          ? [...char.skill_proficiencies, sk.index]
-                          : char.skill_proficiencies.filter((k) => k !== sk.index),
-                      })
-                    }
-                    className="accent-gold"
-                    title={automatic ? 'Competencia concedida por la raza' : undefined}
-                  />
-                  <button
-                    onClick={() => rollCheck(sk.name, bonus, { ability: sk.ability })}
-                    className="flex flex-1 items-baseline justify-between rounded-sm px-1 py-0.5 text-left hover:bg-gold/10"
-                  >
-                    <StatTooltip
-                      {...skillStat(sk.name, ABILITIES.find((a) => a.key === sk.ability).name)}
-                      focusable={false}
-                      className="text-sm"
-                    >
-                      {sk.name} <span className="text-xs text-bone/40">({ABILITIES.find((a) => a.key === sk.ability).short})</span>
-                      {automatic && <span className="ml-1 text-[10px] text-moss">Raza</span>}
-                    </StatTooltip>
-                    <span className="font-mono text-sm text-bone/80">{formatModifier(bonus)}</span>
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </Card>
-      </div>
-
-      {/* Otras competencias (herramientas, instrumentos, idiomas…) */}
-      {(char.other_proficiencies.length > 0 || !ro) && (
-        <Card title="Otras competencias">
-          {char.other_proficiencies.length === 0 && (
-            <p className="text-sm text-bone/50">Sin herramientas, idiomas u otras competencias registradas.</p>
-          )}
-          <div className="flex flex-wrap gap-1.5">
-            {char.other_proficiencies.map((p) => (
-              <span key={p} className="flex items-center gap-1 rounded-sm border border-bone/15 px-2 py-1 text-xs text-bone/70">
-                {p}
-                {!ro && (
-                  <button onClick={() => removeProficiency(p)} aria-label={`Quitar ${p}`} className="text-bone/40 hover:text-blood">
-                    ✕
-                  </button>
-                )}
-              </span>
-            ))}
-          </div>
-          {!ro && (
-            <div className="mt-3 flex gap-2">
-              <input
-                value={customProficiency}
-                onChange={(e) => setCustomProficiency(e.target.value)}
-                onKeyDown={(e) => e.key === 'Enter' && addCustomProficiency()}
-                placeholder="Ej. Herramientas de ladrón"
-                className={`${inputClass} flex-1 text-sm`}
-              />
-              <button onClick={addCustomProficiency} className="rounded-sm border border-bone/30 px-3 text-sm hover:bg-bone/10">
-                Añadir
-              </button>
-            </div>
-          )}
-        </Card>
-      )}
-
-      {/* Ataques */}
-      <Card title="Ataques">
-        {armorPenalty && (
-          <p className="mb-3 rounded-sm border border-ochre/40 bg-ochre/5 p-2 text-xs text-ochre">
-            Llevas armadura o escudo sin competencia: desventaja en pruebas, salvaciones y ataques de
-            Fuerza o Destreza, y no puedes lanzar conjuros mientras la lleves.
-          </p>
-        )}
-        {lastRoll && (
-          <div className="mb-3">
-            <RollCard roll={lastRoll} />
-          </div>
-        )}
-        {weapons.length === 0 ? (
-          <p className="text-sm text-bone/50">Equipa un arma del inventario para atacar con ella.</p>
-        ) : (
-          <div className="space-y-2">
-            {weapons.map((item) => (
-              <WeaponRow key={item.id} item={item} char={char} onRoll={onRoll} disabled={false} />
-            ))}
-          </div>
-        )}
-      </Card>
-
-      {/* Inventario */}
-      <Card
-        title="Inventario"
-        action={
-          !ro && (
-            <div className="flex gap-1.5">
-              <button onClick={() => setPicker('weapon')} className="rounded-sm border border-gold/40 px-2 py-1 text-xs text-gold hover:bg-gold/10">
-                + Arma
-              </button>
-              <button onClick={() => setPicker('gear')} className="rounded-sm border border-bone/30 px-2 py-1 text-xs hover:bg-bone/10">
-                + Objeto SRD
-              </button>
-            </div>
-          )
-        }
-      >
-        {char.inventory.length === 0 && <p className="text-sm text-bone/50">Inventario vacío.</p>}
-        <ul className="space-y-1.5">
-          {char.inventory.map((item) => {
-            const slotOptions = availableSlotsFor(item);
-            return (
-            <li key={item.id} className="flex items-center gap-2 rounded-sm border border-bone/10 px-2 py-1.5">
-              {slotOptions.length > 0 && (
-                <select
-                  value={item.slot ?? ''}
-                  disabled={ro}
-                  onChange={(e) => setItemSlot(item.id, e.target.value || null)}
-                  className="rounded-sm border border-bone/20 bg-night-950 px-1.5 py-1 text-xs text-bone/80"
-                >
-                  <option value="">Mochila</option>
-                  {slotOptions.map((slot) => (
-                    <option key={slot} value={slot}>{SLOT_LABELS[slot]}</option>
-                  ))}
-                </select>
+          <SheetPanel id="combate" active={tab}>
+            <Card title="Ataques">
+              {weapons.length === 0 ? (
+                <p className="sheet-empty">
+                  No empuñas ningún arma.{' '}
+                  <button type="button" className="sheet-link" onClick={() => openTab('equipo')}>Abrir el equipo</button>
+                </p>
+              ) : (
+                <div className="sheet-weapons">
+                  {weapons.map((item) => {
+                    const finish = itemFinish(item);
+                    return (
+                      <div key={item.id} className="sheet-weapon">
+                        <span className={`sheet-icon${finish ? ` is-${finish}` : ''}`}><HudIcon name={itemIcon(item)} /></span>
+                        <WeaponRow item={item} char={char} onRoll={onRoll} disabled={false} />
+                      </div>
+                    );
+                  })}
+                </div>
               )}
-              <span className="min-w-0 flex-1 text-sm">
-                {item.name}
-                {item.weapon && <span className="ml-2 font-mono text-xs text-bone/50">{item.weapon.damageDice}</span>}
-                {item.armor && (
-                  <span className="ml-2 font-mono text-xs text-bone/50">
-                    CA {item.armor.base}
-                    {item.armor.dexBonus ? ' + DES' : ''}
-                    {Number.isFinite(item.armor.maxBonus) ? ` (máx +${item.armor.maxBonus})` : ''}
-                  </span>
-                )}
-                {item.weapon && (
-                  <span className="mt-1 flex flex-wrap gap-2 text-[0.65rem] text-bone/50">
-                    {[
-                      ['magical', 'Mágica'],
-                      ['silvered', 'Plateada'],
-                      ['adamantine', 'Adamantina'],
-                    ].map(([property, label]) => (
-                      <label key={property} className="flex items-center gap-1">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(item.weapon[property])}
-                          disabled={ro}
-                          onChange={(event) =>
-                            updateItem(item.id, {
-                              weapon: { ...item.weapon, [property]: event.target.checked },
-                            })
-                          }
-                          className="accent-gold"
-                        />
-                        {label}
-                      </label>
-                    ))}
-                  </span>
-                )}
-              </span>
-              <input
-                type="number"
-                min={1}
-                max={999}
-                value={item.qty}
-                disabled={ro}
-                onChange={(e) => updateItem(item.id, { qty: Math.max(1, parseInt(e.target.value, 10) || 1) })}
-                className={`${inputClass} w-14 text-center font-mono text-xs`}
-              />
-              {!ro && (
-                <button
-                  onClick={() => patch({ inventory: char.inventory.filter((i) => i.id !== item.id) })}
-                  aria-label={`Eliminar ${item.name}`}
-                  className="px-1 text-bone/40 hover:text-blood"
-                >
-                  ✕
-                </button>
-              )}
-            </li>
-            );
-          })}
-        </ul>
-        {!ro && (
-          <div className="mt-3 flex gap-2">
-            <input
-              value={customItem}
-              onChange={(e) => setCustomItem(e.target.value)}
-              onKeyDown={(e) => e.key === 'Enter' && addCustomItem()}
-              placeholder="Objeto propio (ej. Mapa del contrabandista)"
-              className={`${inputClass} flex-1 text-sm`}
-            />
-            <button onClick={addCustomItem} className="rounded-sm border border-bone/30 px-3 text-sm hover:bg-bone/10">
-              Añadir
-            </button>
-          </div>
-        )}
-      </Card>
-
-      {/* Hechizos */}
-      <Card
-        title="Hechizos"
-        action={
-          !ro && (
-            <button onClick={() => setPicker('spell')} className="rounded-sm border border-gold/40 px-2 py-1 text-xs text-gold hover:bg-gold/10">
-              + Hechizo
-            </button>
-          )
-        }
-      >
-        {canCastSpells && (
-          <p className="mb-2 text-xs text-bone/50">
-            <StatTooltip stat="ataque-conjuro">Ataque de conjuro</StatTooltip> {formatModifier(spellAttackBonus(rulesChar))} ·{' '}
-            <StatTooltip stat="cd-conjuro">CD de salvación</StatTooltip> {spellSaveDC(rulesChar)} ·{' '}
-            {ABILITIES.find((ability) => ability.key === spellcastingAbility(rulesChar))?.name}
-          </p>
-        )}
-        {canCastSpells && armorPenalty && (
-          <p className="mb-2 rounded-sm border border-ochre/40 bg-ochre/5 p-2 text-xs text-ochre">
-            No puedes lanzar conjuros mientras lleves armadura o escudo sin competencia.
-          </p>
-        )}
-        {char.kind !== 'boss' && (char.spell_slots?.length || canCastSpells) && (
-          <div className="mb-3">
-            <h3 className="mb-1 text-xs uppercase tracking-wider text-bone/50">Espacios de conjuro</h3>
-            {char.spell_slots?.length ? <SpellSlots slots={char.spell_slots} onAdjust={canAdjustSlots ? adjustSlots : null} />
-              : <p className="text-xs text-bone/60">{char.spell_slots ? 'Tu clase aún no tiene espacios a este nivel.' : 'Esta clase lanza sin límite de espacios.'}</p>}
-            {canAdjustSlots && char.spell_slots?.length > 0 && (
-              <label className="mt-2 flex flex-wrap items-center gap-2 text-xs text-bone/60">
-                Motivo del ajuste
-                <input value={slotReason} maxLength={120} onChange={(event) => setSlotReason(event.target.value)}
-                  placeholder="Se verá en el chat" className={`${inputClass} min-w-48 flex-1 text-sm`} />
-              </label>
-            )}
-            {slotNotice && <p role="alert" className="mt-1 text-xs text-red-200">{slotNotice}</p>}
-          </div>
-        )}
-        {(char.spells.known ?? []).length === 0 ? (
-          <p className="text-sm text-bone/50">Sin hechizos conocidos.</p>
-        ) : (
-          <ul className="space-y-1.5">
-            {[...(char.spells.known ?? [])]
-              .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name))
-              .map((spell) => (
-                <li key={spell.index} className="rounded-sm border border-bone/10 px-2 py-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    {Number(spell.level) > 0 && (
-                      <label className="flex min-h-8 items-center gap-1.5 text-xs text-bone/65">
-                        <input
-                          type="checkbox"
-                          checked={preparedSet.has(spell.index)}
-                          disabled={ro}
-                          onChange={() => togglePrepared(spell.index)}
-                          aria-label={`Preparado: ${spell.name}`}
-                          className="accent-gold"
-                        />
-                        Preparado
-                      </label>
-                    )}
-                    <span className="min-w-36 flex-1 text-sm">
-                      {spell.name}
-                      <span className="ml-2 text-xs text-bone/40">
-                        {spell.level === 0 ? 'truco' : `nv. ${spell.level}`}
-                        {spell.school && ` · ${SCHOOL_NAMES[spell.school] ?? spell.school}`}
-                      </span>
-                    </span>
-                    {(editable || Number(spell.level) === 0) && (
-                      <SpellCast char={rulesChar} spell={spell} onRoll={onRoll} beforeCast={flush} onCast={setResources}
-                        blocked={armorPenalty ? 'Llevas armadura sin competencia.'
-                          : Number(spell.level) > 0 && !preparedSet.has(spell.index) ? 'Márcalo como preparado para lanzarlo.' : null} />
-                    )}
-                    {spell.dc && !spell.hasDamage && (
-                      <span className="font-mono text-xs text-bone/50">
-                        CD {spellSaveDC(rulesChar)} {ABILITIES.find((a) => a.key === spell.dc)?.short ?? ''}
-                      </span>
-                    )}
-                    {!ro && (
-                      <button onClick={() => removeSpell(spell.index)} aria-label={`Olvidar ${spell.name}`} className="px-1 text-bone/40 hover:text-blood">
-                        ✕
+            </Card>
+            <Card title="Salvaciones">
+              <ul className="sheet-checks">
+                {ABILITIES.map((a) => {
+                  const bonus = saveBonus(char, a.key);
+                  return (
+                    <li key={a.key} className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={char.save_proficiencies.includes(a.key)}
+                        disabled={ro}
+                        onChange={(e) =>
+                          patch({
+                            save_proficiencies: e.target.checked
+                              ? [...char.save_proficiencies, a.key]
+                              : char.save_proficiencies.filter((k) => k !== a.key),
+                          })
+                        }
+                        className="sheet-gem"
+                        aria-label={`Competencia en salvación de ${a.name}`}
+                      />
+                      <button
+                        onClick={() => rollCheck(`Salvación de ${a.name}`, bonus, { ability: a.key })}
+                        className="flex flex-1 items-baseline justify-between rounded-sm px-1 py-0.5 text-left hover:bg-gold/10"
+                      >
+                        <StatTooltip {...saveStat(a.name)} focusable={false} className="text-sm">
+                          {a.name}
+                        </StatTooltip>
+                        <span className="font-mono text-sm text-bone/80">{formatModifier(bonus)}</span>
                       </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+
+            {(char.class_resources?.length > 0 || char.inspiration_die) && (
+              <Card title="Recursos"><ClassResources char={char} editable={editable} beforeUse={flush} onUsed={reload} /></Card>
+            )}
+
+            {/* Dados de golpe (Fase F): la mitad del descanso corto que decide
+                cada jugador. El servidor comprueba cuántos quedan y cuánto curan. */}
+            {rest && (
+              <Card title="Descanso corto">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div>
+                    <StatTooltip stat="dados-de-golpe" className="text-xs uppercase tracking-wider text-bone/50">
+                      Dados de golpe
+                    </StatTooltip>
+                    <p className="font-mono text-bone">
+                      {rest.available}/{rest.total} <span className="text-bone/50">d{rest.hitDie}</span>
+                    </p>
+                  </div>
+                  {!ro && (
+                    <button
+                      onClick={spendHitDie}
+                      disabled={rest.available === 0 || char.hp_current >= char.hp_max || hitDiceBusy}
+                      title={
+                        rest.available === 0
+                          ? 'No te quedan dados de golpe: recupéralos con un descanso largo'
+                          : char.hp_current >= char.hp_max
+                            ? 'Ya estás a tope de PG'
+                            : 'Gasta un dado de golpe para curarte (descanso corto)'
+                      }
+                      className="rounded-sm border border-moss px-3 py-1.5 text-sm text-bone/90 hover:bg-moss/20 disabled:opacity-40"
+                    >
+                      {hitDiceBusy ? 'Curando…' : `Gastar 1d${rest.hitDie}`}
+                    </button>
+                  )}
+                  {hitDiceResult && <span className="text-xs text-moss">{hitDiceResult}</span>}
+                </div>
+              </Card>
+            )}
+          </SheetPanel>
+
+          <SheetPanel id="habilidades" active={tab}>
+            <Card title="Habilidades">
+              <ul className="sheet-checks">
+                {SKILLS.map((sk) => {
+                  const bonus = skillBonus(rulesChar, sk);
+                  const automatic = automaticRaceSkills.includes(sk.index);
+                  return (
+                    <li key={sk.index} className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={rulesChar.skill_proficiencies.includes(sk.index)}
+                        disabled={ro || automatic}
+                        onChange={(e) =>
+                          patch({
+                            skill_proficiencies: e.target.checked
+                              ? [...char.skill_proficiencies, sk.index]
+                              : char.skill_proficiencies.filter((k) => k !== sk.index),
+                          })
+                        }
+                        className="sheet-gem"
+                        aria-label={`Competencia en ${sk.name}`}
+                        title={automatic ? 'Competencia concedida por la raza' : undefined}
+                      />
+                      <button
+                        onClick={() => rollCheck(sk.name, bonus, { ability: sk.ability })}
+                        className="flex flex-1 items-baseline justify-between rounded-sm px-1 py-0.5 text-left hover:bg-gold/10"
+                      >
+                        <StatTooltip
+                          {...skillStat(sk.name, ABILITIES.find((a) => a.key === sk.ability).name)}
+                          focusable={false}
+                          className="text-sm"
+                        >
+                          {sk.name} <span className="text-xs text-bone/40">({ABILITIES.find((a) => a.key === sk.ability).short})</span>
+                          {automatic && <span className="ml-1 text-[10px] text-moss">Raza</span>}
+                        </StatTooltip>
+                        <span className="font-mono text-sm text-bone/80">{formatModifier(bonus)}</span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+            {(char.other_proficiencies.length > 0 || !ro) && (
+              <Card title="Otras competencias">
+                {char.other_proficiencies.length === 0 && (
+                  <p className="text-sm text-bone/50">Sin herramientas, idiomas u otras competencias registradas.</p>
+                )}
+                <div className="flex flex-wrap gap-1.5">
+                  {char.other_proficiencies.map((p) => (
+                    <span key={p} className="flex items-center gap-1 rounded-sm border border-bone/15 px-2 py-1 text-xs text-bone/70">
+                      {p}
+                      {!ro && (
+                        <button onClick={() => removeProficiency(p)} aria-label={`Quitar ${p}`} className="text-bone/40 hover:text-blood">
+                          ✕
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+                {!ro && (
+                  <div className="mt-3 flex gap-2">
+                    <input
+                      value={customProficiency}
+                      onChange={(e) => setCustomProficiency(e.target.value)}
+                      onKeyDown={(e) => e.key === 'Enter' && addCustomProficiency()}
+                      placeholder="Ej. Herramientas de ladrón"
+                      className={`${inputClass} flex-1 text-sm`}
+                    />
+                    <button onClick={addCustomProficiency} className="rounded-sm border border-bone/30 px-3 text-sm hover:bg-bone/10">
+                      Añadir
+                    </button>
+                  </div>
+                )}
+              </Card>
+            )}
+
+            {(automaticRaceSkills.length > 0 ||
+              (raceDetail?.damage_resistances ?? []).length > 0 ||
+              (raceDetail?.senses ?? []).length > 0 ||
+              raceDetail?.speed != null) && (
+              <Card title="Efectos de raza">
+                <div className="flex flex-wrap gap-1.5">
+                  {raceDetail?.speed != null && (
+                    <span className="rounded-sm border border-gold/25 bg-gold/5 px-2 py-1 text-xs text-bone/75">
+                      Velocidad {raceDetail.speed} pies
+                    </span>
+                  )}
+                  {automaticRaceSkills.map((skillIndex) => (
+                    <span key={`skill-${skillIndex}`} className="rounded-sm border border-moss/40 bg-moss/10 px-2 py-1 text-xs text-bone/75">
+                      Competencia: {SKILLS.find((skill) => skill.index === skillIndex)?.name ?? skillIndex}
+                    </span>
+                  ))}
+                  {(raceDetail?.damage_resistances ?? []).map((damageType) => (
+                    <span key={`resistance-${damageType}`} className="rounded-sm border border-ember/30 bg-ember/5 px-2 py-1 text-xs text-bone/75">
+                      Resistencia: {DAMAGE_TYPE_NAMES[damageType] ?? damageType}
+                    </span>
+                  ))}
+                  {(raceDetail?.senses ?? []).map((sense) => (
+                    <span key={`sense-${sense}`} className="rounded-sm border border-bone/20 px-2 py-1 text-xs text-bone/70">
+                      Sentido: {sense}
+                    </span>
+                  ))}
+                </div>
+                <p className="mt-2 text-xs text-bone/45">
+                  Estos efectos proceden de la raza seleccionada; las resistencias también se aplican al resolver daño en la mesa.
+                </p>
+              </Card>
+            )}
+          </SheetPanel>
+
+          <SheetPanel id="equipo" active={tab}>
+            <Card
+              title="Equipo en uso"
+              action={
+                !ro && (
+                  <div className="flex gap-1.5">
+                    <button onClick={() => setPicker('weapon')} className="rounded-sm border border-gold/40 px-2 py-1 text-xs text-gold hover:bg-gold/10">
+                      + Arma
+                    </button>
+                    <button onClick={() => setPicker('gear')} className="rounded-sm border border-bone/30 px-2 py-1 text-xs hover:bg-bone/10">
+                      + Objeto SRD
+                    </button>
+                  </div>
+                )
+              }
+            >
+              <EquipmentPanel
+                inventory={char.inventory}
+                readOnly={ro}
+                onEquip={setItemSlot}
+                onUpdate={updateItem}
+                onRemove={(itemId) => patch({ inventory: char.inventory.filter((item) => item.id !== itemId) })}
+              />
+              {!ro && (
+                <div className="mt-3 flex gap-2">
+                  <input
+                    value={customItem}
+                    onChange={(e) => setCustomItem(e.target.value)}
+                    onKeyDown={(e) => e.key === 'Enter' && addCustomItem()}
+                    placeholder="Objeto propio (ej. Mapa del contrabandista)"
+                    className={`${inputClass} flex-1 text-sm`}
+                  />
+                  <button onClick={addCustomItem} className="rounded-sm border border-bone/30 px-3 text-sm hover:bg-bone/10">
+                    Añadir
+                  </button>
+                </div>
+              )}
+            </Card>
+          </SheetPanel>
+
+          <SheetPanel id="conjuros" active={tab}>
+            <Card
+              title="Hechizos"
+              action={
+                !ro && (
+                  <button onClick={() => setPicker('spell')} className="rounded-sm border border-gold/40 px-2 py-1 text-xs text-gold hover:bg-gold/10">
+                    + Hechizo
+                  </button>
+                )
+              }
+            >
+              {canCastSpells && (
+                <p className="mb-2 text-xs text-bone/50">
+                  <StatTooltip stat="ataque-conjuro">Ataque de conjuro</StatTooltip> {formatModifier(spellAttackBonus(rulesChar))} ·{' '}
+                  <StatTooltip stat="cd-conjuro">CD de salvación</StatTooltip> {spellSaveDC(rulesChar)} ·{' '}
+                  {ABILITIES.find((ability) => ability.key === spellcastingAbility(rulesChar))?.name}
+                </p>
+              )}
+              {char.kind !== 'boss' && (char.spell_slots?.length || canCastSpells) && (
+                <div className="mb-3">
+                  <h3 className="mb-1 text-xs uppercase tracking-wider text-bone/50">Espacios de conjuro</h3>
+                  {char.spell_slots?.length ? <SpellSlots slots={char.spell_slots} onAdjust={canAdjustSlots ? adjustSlots : null} />
+                    : <p className="text-xs text-bone/60">{char.spell_slots ? 'Tu clase aún no tiene espacios a este nivel.' : 'Esta clase lanza sin límite de espacios.'}</p>}
+                  {canAdjustSlots && char.spell_slots?.length > 0 && (
+                    <label className="mt-2 flex flex-wrap items-center gap-2 text-xs text-bone/60">
+                      Motivo del ajuste
+                      <input value={slotReason} maxLength={120} onChange={(event) => setSlotReason(event.target.value)}
+                        placeholder="Se verá en el chat" className={`${inputClass} min-w-48 flex-1 text-sm`} />
+                    </label>
+                  )}
+                  {slotNotice && <p role="alert" className="mt-1 text-xs text-red-200">{slotNotice}</p>}
+                </div>
+              )}
+              {(char.spells.known ?? []).length === 0 ? (
+                <p className="text-sm text-bone/50">Sin hechizos conocidos.</p>
+              ) : (
+                <ul className="space-y-1.5">
+                  {[...(char.spells.known ?? [])]
+                    .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name))
+                    .map((spell) => (
+                      <li key={spell.index} className={`sheet-spell${Number(spell.level) === 0 || preparedSet.has(spell.index) ? ' is-ready' : ''}`}>
+                        <div className="flex flex-wrap items-center gap-2">
+                          {Number(spell.level) > 0 && (
+                            <label className="flex min-h-8 items-center gap-1.5 text-xs text-bone/65">
+                              <input
+                                type="checkbox"
+                                checked={preparedSet.has(spell.index)}
+                                disabled={ro}
+                                onChange={() => togglePrepared(spell.index)}
+                                aria-label={`Preparado: ${spell.name}`}
+                                className="sheet-gem"
+                              />
+                              Preparado
+                            </label>
+                          )}
+                          <span className="sheet-icon"><HudIcon name="conjuros" /></span>
+                          <span className="min-w-36 flex-1 text-sm">
+                            {spell.name}
+                            <span className="ml-2 text-xs text-bone/40">
+                              {spell.level === 0 ? 'truco' : `nv. ${spell.level}`}
+                              {spell.school && ` · ${SCHOOL_NAMES[spell.school] ?? spell.school}`}
+                            </span>
+                          </span>
+                          {(editable || Number(spell.level) === 0) && (
+                            <SpellCast char={rulesChar} spell={spell} onRoll={onRoll} beforeCast={flush} onCast={setResources}
+                              blocked={armorPenalty ? 'Llevas armadura sin competencia.'
+                                : Number(spell.level) > 0 && !preparedSet.has(spell.index) ? 'Márcalo como preparado para lanzarlo.' : null} />
+                          )}
+                          {spell.dc && !spell.hasDamage && (
+                            <span className="font-mono text-xs text-bone/50">
+                              CD {spellSaveDC(rulesChar)} {ABILITIES.find((a) => a.key === spell.dc)?.short ?? ''}
+                            </span>
+                          )}
+                          {!ro && (
+                            <button onClick={() => removeSpell(spell.index)} aria-label={`Olvidar ${spell.name}`} className="px-1 text-bone/40 hover:text-blood">
+                              ✕
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </Card>
+          </SheetPanel>
+
+          <SheetPanel id="historia" active={tab}>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Card title="Rasgos y aptitudes">
+                {customFeatures.length > 0 && (
+                  <div className="mb-3 space-y-2">
+                    {customFeatures.map((feature, index) => (
+                      <div key={`${feature.source}-${feature.name}-${index}`} className="rounded-sm border border-gold/15 bg-gold/5 p-2">
+                        <p className="text-xs font-semibold text-gold/85">
+                          {feature.name || 'Rasgo sin nombre'} <span className="font-normal text-bone/40">· {feature.source}</span>
+                        </p>
+                        {feature.text && <p className="mt-0.5 whitespace-pre-wrap text-xs text-bone/65">{feature.text}</p>}
+                      </div>
+                    ))}
+                    <p className="text-[11px] text-bone/40">Son rasgos narrativos: la mesa decide cuándo y cómo se aplican.</p>
+                  </div>
+                )}
+                <textarea
+                  value={char.features}
+                  disabled={ro}
+                  onChange={(e) => patch({ features: e.target.value })}
+                  rows={6}
+                  placeholder="Furia, Estilo de combate, Don de la suerte…"
+                  className={`${inputClass} w-full text-sm`}
+                />
+              </Card>
+              <Card title="Notas">
+                <textarea
+                  value={char.notes}
+                  disabled={ro}
+                  onChange={(e) => patch({ notes: e.target.value })}
+                  rows={6}
+                  placeholder="Trasfondo, aliados, deudas pendientes…"
+                  className={`${inputClass} w-full text-sm`}
+                />
+              </Card>
+            </div>
+
+            {/* Secciones propias del jugador (Fase 21) */}
+            <CustomSections
+              sections={char.custom_sections}
+              ro={ro}
+              onChange={(next) => patch({ custom_sections: next })}
+            />
+
+            <Card title="Datos del personaje">
+              <div className="mb-4">
+                <CharacterAvatarPanel
+                  avatarUrl={char.avatar_path}
+                  editable={editable}
+                  busy={avatarBusy}
+                  error={avatarError}
+                  onUpload={handleAvatarUpload}
+                  onGenerate={handleAvatarGenerate}
+                  onRemove={handleAvatarRemove}
+                />
+              </div>
+              <div className="grid grid-cols-1 gap-3 min-[430px]:grid-cols-2 sm:grid-cols-4">
+                <label className="flex flex-col gap-1 sm:col-span-2">
+                  <span className="text-xs uppercase tracking-wider text-bone/50">Nombre</span>
+                  <input
+                    id="ficha-nombre"
+                    value={char.name}
+                    disabled={ro}
+                    onChange={(e) => patch({ name: e.target.value })}
+                    className={`${inputClass} font-display text-lg`}
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs uppercase tracking-wider text-bone/50">Clase</span>
+                  <SrdCustomSelect
+                    value={char.class_index}
+                    options={classes}
+                    disabled={ro}
+                    onChange={changeClass}
+                  />
+                </label>
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs uppercase tracking-wider text-bone/50">Raza</span>
+                  <SrdCustomSelect
+                    value={char.race_index}
+                    options={races}
+                    disabled={ro}
+                    onChange={changeRace}
+                  />
+                </label>
+                {/* Fase D: el nivel de un PJ lo concede el DM por milestone; solo
+                    las fichas del DM (jefe, enemigo, PNJ) lo llevan a mano. */}
+                {char.kind === 'boss' ? (
+                  <NumberField label="Nivel" value={char.level} min={1} max={20} disabled={ro} onChange={(v) => patch({ level: v })} />
+                ) : (
+                  <div className="flex flex-col gap-1">
+                    <span className="text-xs uppercase tracking-wider text-bone/50">Nivel</span>
+                    <span className="rounded-sm border border-bone/10 bg-night-950 px-2 py-1.5 text-center font-mono text-bone">
+                      {char.level}
+                    </span>
+                    {!ro && !leveling?.canLevelUp && (
+                      <span className="text-[0.65rem] text-bone/40">
+                        {char.campaign_id
+                          ? `Tu DM ha concedido hasta el ${leveling?.grantedLevel ?? char.level}.`
+                          : 'Sin campaña no hay quien conceda niveles.'}
+                      </span>
                     )}
                   </div>
-                </li>
-              ))}
-          </ul>
-        )}
-      </Card>
-
-      {/* Rasgos y notas */}
-      <div className="grid gap-4 sm:grid-cols-2">
-        <Card title="Rasgos y aptitudes">
-          {customFeatures.length > 0 && (
-            <div className="mb-3 space-y-2">
-              {customFeatures.map((feature, index) => (
-                <div key={`${feature.source}-${feature.name}-${index}`} className="rounded-sm border border-gold/15 bg-gold/5 p-2">
-                  <p className="text-xs font-semibold text-gold/85">
-                    {feature.name || 'Rasgo sin nombre'} <span className="font-normal text-bone/40">· {feature.source}</span>
-                  </p>
-                  {feature.text && <p className="mt-0.5 whitespace-pre-wrap text-xs text-bone/65">{feature.text}</p>}
-                </div>
-              ))}
-              <p className="text-[11px] text-bone/40">Son rasgos narrativos: la mesa decide cuándo y cómo se aplican.</p>
-            </div>
-          )}
-          <textarea
-            value={char.features}
-            disabled={ro}
-            onChange={(e) => patch({ features: e.target.value })}
-            rows={6}
-            placeholder="Furia, Estilo de combate, Don de la suerte…"
-            className={`${inputClass} w-full text-sm`}
-          />
-        </Card>
-        <Card title="Notas">
-          <textarea
-            value={char.notes}
-            disabled={ro}
-            onChange={(e) => patch({ notes: e.target.value })}
-            rows={6}
-            placeholder="Trasfondo, aliados, deudas pendientes…"
-            className={`${inputClass} w-full text-sm`}
-          />
-        </Card>
+                )}
+                <label className="flex flex-col gap-1 sm:col-span-2">
+                  <span className="text-xs uppercase tracking-wider text-bone/50">Campaña</span>
+                  <select
+                    value={char.campaign_id ?? ''}
+                    disabled={ro}
+                    onChange={(e) => patch({ campaign_id: e.target.value ? Number(e.target.value) : null })}
+                    className={inputClass}
+                  >
+                    <option value="">Sin campaña</option>
+                    {campaigns.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name}</option>
+                    ))}
+                  </select>
+                </label>
+                <NumberField stat="hp" label="PG máximos" value={char.hp_max} disabled={ro} onChange={(v) => patch({ hp_max: v })} />
+                {char.kind === 'boss' ? (
+                  <NumberField stat="ca" label="CA" value={char.ac} max={40} disabled={ro} onChange={(v) => patch({ ac: v })} />
+                ) : (
+                  <div className="flex flex-col gap-1">
+                    <StatTooltip stat="ca" className="text-xs uppercase tracking-wider text-bone/50">CA</StatTooltip>
+                    <span className="rounded-sm border border-bone/10 bg-night-950 px-2 py-1.5 text-center font-mono text-bone">
+                      {derivedAc}
+                    </span>
+                    {!ro && (
+                      <label className="flex items-center gap-1 text-[0.65rem] text-bone/50">
+                        <input
+                          type="checkbox"
+                          checked={char.ac_override != null}
+                          onChange={(e) => patch({ ac_override: e.target.checked ? derivedAc : null })}
+                          className="accent-gold"
+                        />
+                        Forzar manualmente
+                      </label>
+                    )}
+                    {!ro && char.ac_override != null && (
+                      <input
+                        type="number"
+                        value={char.ac_override}
+                        min={0}
+                        max={40}
+                        onChange={(e) => patch({ ac_override: Math.max(0, Math.min(40, parseInt(e.target.value, 10) || 0)) })}
+                        className="w-full rounded-sm border border-gold/30 bg-night-950 px-2 py-1 text-center font-mono text-xs text-gold"
+                      />
+                    )}
+                  </div>
+                )}
+                <NumberField stat="velocidad" label="Velocidad" value={char.speed} max={300} disabled={ro} onChange={(v) => patch({ speed: v })} />
+                <NumberField
+                  stat="darkvision"
+                  label="Visión en la oscuridad (casillas)"
+                  value={char.darkvision}
+                  max={30}
+                  disabled={ro}
+                  onChange={(v) => patch({ darkvision: v })}
+                />
+              </div>
+            </Card>
+          </SheetPanel>
+        </div>
       </div>
-
-      {/* Secciones propias del jugador (Fase 21) */}
-      <CustomSections
-        sections={char.custom_sections}
-        ro={ro}
-        onChange={(next) => patch({ custom_sections: next })}
-      />
 
       {/* Selectores de compendio */}
       {picker === 'weapon' && (
