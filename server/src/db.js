@@ -1605,6 +1605,23 @@ export const migrations = [
     created_at TEXT NOT NULL DEFAULT (datetime('now'))
   );
   `,
+  // v88 — La muerte es del personaje, no del combate (issue #84): al vaciar el
+  // tracker se perdía. Los disparadores la mantienen al día, venga de donde
+  // venga el cambio, y volver por encima de 0 PG la borra.
+  `
+  ALTER TABLE characters ADD COLUMN death_state TEXT NOT NULL DEFAULT 'normal';
+  UPDATE characters SET death_state = COALESCE((SELECT c.death_state FROM combatants c
+    WHERE c.character_id = characters.id AND c.campaign_id = characters.campaign_id), 'normal')
+    WHERE hp_current <= 0;
+  CREATE TRIGGER character_death_state AFTER UPDATE OF death_state ON combatants
+  WHEN NEW.character_id IS NOT NULL BEGIN
+    UPDATE characters SET death_state = NEW.death_state WHERE id = NEW.character_id;
+  END;
+  CREATE TRIGGER character_revived AFTER UPDATE OF hp_current ON characters
+  WHEN NEW.hp_current > 0 AND NEW.death_state != 'normal' BEGIN
+    UPDATE characters SET death_state = 'normal' WHERE id = NEW.id;
+  END;
+  `,
 ];
 
 export function runMigrations() {

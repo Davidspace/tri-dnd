@@ -170,6 +170,7 @@ export default function CharactersPage() {
             </div>
             <div className="mt-2 flex flex-wrap items-center gap-3">
               <HpBar current={c.hp_current} max={c.hp_max} />
+              {c.hp_current <= 0 && c.death_state === 'dead' && <span className="font-semibold text-blood">Muerto</span>}
               <span>CA {c.ac}</span>
               <span>Nivel {c.level}</span>
             </div>

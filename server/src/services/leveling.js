@@ -129,10 +129,10 @@ export function levelUpCharacter(characterId, { hpMethod = 'fijo', hpRoll = null
 
     const gain = hitPointsGain(hitDie, constitutionModifier(nextAbilities), { method: hpMethod, roll: hpRoll });
     if (gain == null) return { ok: false, error: `La tirada debe ser un d${hitDie} (1-${hitDie})` };
-    const { hpMax, hpCurrent } = nextHitPoints(
-      { hpMax: character.hp_max, hpCurrent: character.hp_current },
-      gain
-    );
+    const next = nextHitPoints({ hpMax: character.hp_max, hpCurrent: character.hp_current }, gain);
+    const { hpMax } = next;
+    // Subir de nivel no levanta a quien está a 0 PG, vivo o muerto.
+    const hpCurrent = character.hp_max > 0 && character.hp_current <= 0 ? 0 : next.hpCurrent;
 
     const spells = JSON.parse(character.spells || '{"known":[],"prepared":[],"slots":{}}');
     const slots = spellSlotsFor(character.class_index, toLevel);

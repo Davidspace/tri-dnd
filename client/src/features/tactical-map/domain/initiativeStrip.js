@@ -13,8 +13,8 @@ import { lifeState } from './defeat.js';
 
 function vitalState(combatant, hp) {
   const state = lifeState(combatant, { hp: hp?.current });
-  if (state === 'defeated') return 'dead';
-  return ['dead', 'dying', 'stable'].includes(state) ? state : 'normal';
+  // 'defeated' es de los enemigos: la marca de muerte es solo de un PJ.
+  return ['dead', 'dying', 'stable', 'down', 'defeated'].includes(state) ? state : 'normal';
 }
 
 /**

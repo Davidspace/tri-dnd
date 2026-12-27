@@ -12,6 +12,7 @@ import {
 import {
   CONDITION_TIMINGS,
   DEATH_STATES,
+  enteringDeathState,
   conditionTimer,
   damageAtZeroTransition,
   normalizeConditionTimers,
@@ -318,7 +319,7 @@ export function ensureCombatantForCharacter(campaignId, characterId, { firstTurn
     detail ? 'auto' : null,
     detail?.d20 ?? null,
     detail?.modifier ?? null,
-    character.hp_current <= 0 ? DEATH_STATES.DYING : DEATH_STATES.NORMAL
+    enteringDeathState(character)
   );
 
   scaleDragonsForParty(campaignId);

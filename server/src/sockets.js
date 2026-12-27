@@ -108,7 +108,7 @@ import {
   recordDeathSave,
   endCombatIfNoEnemiesLeft,
 } from './services/turnEconomy.js';
-import { DEATH_STATES, isMassiveDamage, normalizeConditionTimers } from './services/combatLifecycle.js';
+import { DEATH_STATES, enteringDeathState, isMassiveDamage, normalizeConditionTimers } from './services/combatLifecycle.js';
 import { parseConditions, resolveAttackEffects } from './services/combatRules.js';
 import { wearingUnproficientArmor } from './rules/proficiency.js';
 import {
@@ -2883,16 +2883,16 @@ export function setupSockets(io) {
       if (!cleanName) return cb?.({ error: 'El combatiente necesita un nombre' });
 
       let charId = null;
-      let charDowned = false;
+      let deathState = DEATH_STATES.NORMAL;
       if (cleanKind === 'pj' && Number.isInteger(characterId)) {
         // Una ficha del DM puede estar asignada a la campaña, pero nunca debe
         // entrar por el flujo de PJ: expondría sus PG/CA al resto del grupo.
         const char = db
-          .prepare("SELECT id, hp_current FROM characters WHERE id = ? AND campaign_id = ? AND kind = 'pj'")
+          .prepare("SELECT id, hp_current, death_state FROM characters WHERE id = ? AND campaign_id = ? AND kind = 'pj'")
           .get(characterId, campaignId);
         if (char) {
           charId = char.id;
-          charDowned = char.hp_current <= 0;
+          deathState = enteringDeathState(char);
         }
       }
       const hpC = cleanKind === 'enemigo' && Number.isInteger(hpCurrent) ? hpCurrent : null;
@@ -2930,7 +2930,7 @@ export function setupSockets(io) {
         manual ? 'manual' : 'auto',
         detail?.d20 ?? null,
         detail?.modifier ?? null,
-        charDowned ? DEATH_STATES.DYING : DEATH_STATES.NORMAL
+        deathState
       );
       if (cleanKind === 'enemigo') {
         syncBossResources(Number(inserted.lastInsertRowid));
@@ -3002,7 +3002,7 @@ export function setupSockets(io) {
       // «Añadir grupo» significa únicamente personajes jugadores. Los PNJ,
       // enemigos y jefes del DM se añaden por su flujo propio de combatiente.
       const characters = db
-        .prepare("SELECT id, name, hp_current FROM characters WHERE campaign_id = ? AND kind = 'pj'")
+        .prepare("SELECT id, name, hp_current, death_state FROM characters WHERE campaign_id = ? AND kind = 'pj'")
         .all(campaignId);
       const existingIds = new Set(
         db
@@ -3026,7 +3026,7 @@ export function setupSockets(io) {
           detail.total,
           detail.d20,
           detail.modifier,
-          c.hp_current <= 0 ? DEATH_STATES.DYING : DEATH_STATES.NORMAL
+          enteringDeathState(c)
         );
         rolls.push({ name: c.name, kind: 'pj', ...detail });
       }

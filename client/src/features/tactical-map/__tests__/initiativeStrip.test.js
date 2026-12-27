@@ -92,12 +92,12 @@ test('distingue agonizante, estable y muerto de verdad', () => {
   assert.deepEqual(strip[0].deathSaves, { successes: 1, failures: 2 });
 });
 
-test('un enemigo a 0 PG cuenta como muerto sin salvaciones de por medio', () => {
+test('un enemigo a 0 PG cuenta como derrotado, sin la marca de muerte de un PJ', () => {
   const [entry] = buildInitiativeStrip({
     combatants: [{ id: 2, kind: 'enemigo', name: 'Goblin', hpCurrent: 0, hpMax: 7 }],
     tokens: [],
   });
-  assert.equal(entry.state, 'dead');
+  assert.equal(entry.state, 'defeated');
 });
 
 test('sin combatientes la tira queda vacía', () => {

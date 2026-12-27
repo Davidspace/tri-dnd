@@ -30,7 +30,7 @@ function hpColor(ratio) {
 /** Marco del retrato: el activo manda, después el bando y si es tuyo. */
 function portraitRing({ active, mine, kind, state }) {
   if (active) return 'border-gold shadow-[0_0_14px_rgba(232,195,104,0.7)]';
-  if (state === 'dead') return 'border-bone/15';
+  if (state === 'dead' || state === 'defeated') return 'border-bone/15';
   if (mine) return 'border-moss/70';
   if (kind === 'enemigo') return 'border-blood/55';
   return 'border-bone/25';
@@ -42,9 +42,11 @@ function entryTitle(entry) {
   if (entry.active) parts.push('Turno actual');
   if (entry.next) parts.push('Turno siguiente');
   if (entry.helpFrom) parts.push(`Le ayuda ${entry.helpFrom}`);
-  if (entry.healthLabel && entry.kind !== 'pj' && entry.state !== 'dead') parts.push(entry.healthLabel);
+  if (entry.healthLabel && entry.kind !== 'pj' && entry.state !== 'defeated') parts.push(entry.healthLabel);
   if (entry.hp && entry.showNumbers) parts.push(`${entry.hp.current}/${entry.hp.max} PG${entry.hp.temp > 0 ? ` +${entry.hp.temp} temp.` : ''}`);
-  if (entry.state === 'dead') parts.push(entry.kind === 'pj' ? 'Muerto' : 'Derrotado');
+  if (entry.state === 'dead') parts.push('Muerto');
+  if (entry.state === 'defeated') parts.push('Derrotado');
+  if (entry.state === 'down') parts.push('Inconsciente');
   if (entry.state === 'dying') parts.push('Agonizando');
   if (entry.state === 'stable') parts.push('Estable');
   if (entry.concentration) parts.push(`Concentrado en ${entry.concentration}`);
@@ -71,6 +73,8 @@ function DeathSaveMiniDots({ saves }) {
 
 function InitiativeCard({ entry, selected, onSelect }) {
   const dead = entry.state === 'dead';
+  // Fuera de juego: un PJ muerto o un enemigo derrotado.
+  const out = dead || entry.state === 'defeated';
   const visibleConditions = entry.conditions.slice(0, 3);
   const extraConditions = entry.conditions.length - visibleConditions.length;
   const reduceMotion = useReducedMotion();
@@ -101,19 +105,17 @@ function InitiativeCard({ entry, selected, onSelect }) {
       <span
         className={`tactical-initiative-portrait relative mt-1.5 flex h-10 w-10 items-center justify-center overflow-hidden rounded-full border-2 bg-night-950 ${portraitRing(
           entry
-        )} ${dead ? 'grayscale' : ''}`}
+        )} ${out ? 'grayscale' : ''}`}
       >
         {entry.imageUrl ? (
-          <img src={entry.imageUrl} alt="" className={`h-full w-full object-cover ${dead ? 'opacity-50' : ''}`} />
+          <img src={entry.imageUrl} alt="" className={`h-full w-full object-cover ${out ? 'opacity-50' : ''}`} />
         ) : (
           <HudIcon name={entry.kind === 'enemigo' ? 'rival' : 'aliado'} />
         )}
 
-        {/* Muerto de verdad: cruz sobre el retrato, igual que sobre el token */}
+        {/* Muerto de verdad: la misma lápida que en el tablero, solo para un PJ */}
         {dead && (
-          <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-lg text-blood/90">
-            ✕
-          </span>
+          <span aria-hidden="true" className="absolute inset-0 flex items-center justify-center text-bone"><HudIcon name="muerto" /></span>
         )}
 
         {/* Iniciativa: el número siempre ha sido público, enemigos incluidos.
@@ -148,8 +150,8 @@ function InitiativeCard({ entry, selected, onSelect }) {
       )}
 
       {/* Fase 4d: el estado de un enemigo con palabras, sin números */}
-      {dead ? <span className="text-[0.55rem] leading-none text-bone/70">{entry.kind === 'pj' ? 'Muerto' : 'Caído'}</span>
-        : entry.next ? <span className="hud-up-next">Después</span> : entry.healthLabel && entry.kind !== 'pj' && entry.state !== 'dead' && (
+      {out ? <span className="text-[0.55rem] leading-none text-bone/70">{dead ? 'Muerto' : 'Derrotado'}</span>
+        : entry.next ? <span className="hud-up-next">Después</span> : entry.healthLabel && entry.kind !== 'pj' && (
         <span
           className={`w-full truncate text-center text-[0.5rem] leading-none ${
             entry.healthLabel === 'ileso' ? 'text-bone/45' : 'text-blood/75'
@@ -161,7 +163,7 @@ function InitiativeCard({ entry, selected, onSelect }) {
 
       <span
         className={`tactical-initiative-name w-full truncate text-center text-[0.55rem] leading-tight ${
-          entry.active ? 'text-gold' : dead ? 'text-bone/30 line-through' : 'text-bone/60'
+          entry.active ? 'text-gold' : out ? 'text-bone/50 line-through' : 'text-bone/60'
         }`}
       >
         {entry.name}

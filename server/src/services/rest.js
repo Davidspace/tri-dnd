@@ -9,6 +9,7 @@
 // El reloj es una capacidad opcional: con él apagado todo esto funciona igual
 // y ninguna regla lo consulta.
 import { db } from '../db.js';
+import { DEATH_STATES } from './combatLifecycle.js';
 import { classLevel } from './classProgression.js';
 import { restoreResources } from './classResources.js';
 import { restorePactSlots } from './spellSlots.js';
@@ -21,6 +22,8 @@ import {
   hitDiceRecovered,
   shortRestHealing,
 } from '../rules/rest.js';
+
+const isDead = ({ hp_current: hp, death_state: state }) => hp <= 0 && state === DEATH_STATES.DEAD;
 
 /** Espacios de conjuro máximos de una clase a un nivel, o null si no lanza. */
 function spellSlotsFor(classIndex, level) {
@@ -55,6 +58,7 @@ export function spendHitDice(characterId, rolls) {
     if (!character) return { ok: false, error: 'Personaje no encontrado' };
     if (character.kind !== 'pj') return { ok: false, error: 'Las fichas del DM no gastan dados de golpe' };
 
+    if (isDead(character)) return { ok: false, error: `${character.name} ha muerto: un descanso no lo devuelve` };
     const state = restStateFor(character);
     if (!Array.isArray(rolls) || rolls.length > state.available) {
       return { ok: false, error: `Solo te quedan ${state.available} dados de golpe` };
@@ -94,7 +98,8 @@ export function restCampaign(campaignId, type) {
     if (!campaign) return { ok: false, error: 'Campaña no encontrada' };
 
     const characters = db
-      .prepare("SELECT * FROM characters WHERE campaign_id = ? AND kind = 'pj'").all(campaignId);
+      .prepare("SELECT * FROM characters WHERE campaign_id = ? AND kind = 'pj'").all(campaignId)
+      .filter((character) => !isDead(character));
     const restored = [];
     const resourcesRestored = characters.filter(({ id }) => restoreResources(id, type)).map(({ name }) => name);
     // Del descanso corto solo vuelve la magia de pacto del brujo.

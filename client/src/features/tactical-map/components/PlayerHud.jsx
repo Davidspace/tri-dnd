@@ -139,7 +139,7 @@ export default function PlayerHud({
         <EffectHistory combatant={combatant} hurtKey={hurtKey}>
           {token.imageUrl ? <img src={token.imageUrl} alt="" /> :
             <HudIcon name={combatant.kind === 'enemigo' ? 'rival' : 'aliado'} />}
-          {dead && <span className="hud-skull"><HudIcon name="envenenado" /></span>}
+          {combatant.dead && <span className="hud-skull"><HudIcon name="muerto" /></span>}
         </EffectHistory>
         <div className="min-w-0 flex-1">
           <div className="tactical-eyebrow">

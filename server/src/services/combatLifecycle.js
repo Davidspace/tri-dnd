@@ -15,6 +15,12 @@ function boundedMark(value) {
   return Math.max(0, Math.min(3, Math.round(Number(value)) || 0));
 }
 
+/** Con qué estado entra un PJ al tracker: quien murió o se estabilizó sigue igual. */
+export function enteringDeathState({ hp_current: hp, death_state: state }) {
+  if (hp > 0) return DEATH_STATES.NORMAL;
+  return [DEATH_STATES.DEAD, DEATH_STATES.STABLE].includes(state) ? state : DEATH_STATES.DYING;
+}
+
 export function resolveDeathSave({ state, successes, failures }, d20) {
   if (state !== DEATH_STATES.DYING) {
     return { ok: false, error: state === DEATH_STATES.STABLE ? 'El personaje ya está estable' : 'El personaje no está agonizando' };

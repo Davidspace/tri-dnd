@@ -14,7 +14,7 @@ test('la etiqueta pública del tracker basta para indicar la derrota mientras ll
   assert.equal(lifeState(enemy, { hp: 7 }), 'defeated');
   assert.equal(lifeState({ ...enemy, healthLabel: 'herido' }, { hp: 0 }), 'up');
   const [entry] = buildInitiativeStrip({ combatants: [enemy] });
-  assert.equal(entry.state, 'dead');
+  assert.equal(entry.state, 'defeated');
   assert.equal(entry.hp, null);
   assert.deepEqual(entry.conditions, []);
   assert.deepEqual(statusChanges({ combatants: [{ ...enemy, healthLabel: 'ileso', conditions: [] }] },
