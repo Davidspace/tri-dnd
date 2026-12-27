@@ -73,7 +73,9 @@ test('el Primordial se puede dirigir con DM y grupo', { timeout: 60000 }, async 
     assert.equal(dragon().moved_squares, 1);
     const offered = (await joinRoom(one, campaignId)).combat.opportunities;
     assert.equal(offered.length, 1);
+    const reaction = waitForEvent(one, 'combat:visual', ({ type }) => ['hit', 'miss'].includes(type));
     assert.equal((await emitAck(one, 'combat:opportunity', { campaignId, opportunityId: offered[0].id, attackId: 'desarmado' })).ok, true);
+    assert.deepEqual((await reaction).from, { characterId: heroes[0] }, 'la mesa sabe quién reacciona');
     assert.equal(db.prepare("SELECT reaction_used_round r FROM combatants WHERE character_id=?").get(heroes[0]).r, 1);
 
     // Ataque manual desde la cabeza; el barrido no llega desde la cola.

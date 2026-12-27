@@ -1483,11 +1483,14 @@ export function setupSockets(io) {
       return reaction;
     }
 
+    // A quien la mesa no ve, la reacción no lo delata.
+    const secret = tokenIsSecret(attacker.map_token_id);
+    const actorName = secret ? HIDDEN_ACTOR : attacker.name;
     const attackRoll = buildServerD20Roll({
       bonus: option.attackBonus,
       advantage: effects.advantage,
-      label: `Ataque de oportunidad: ${option.name}`,
-      actorName: attacker.name,
+      label: secret ? 'Ataque de oportunidad' : `Ataque de oportunidad: ${option.name}`,
+      actorName,
     });
     consumeHelpIfUsed(attacker, effects);
     if (attacker.kind === 'pj' && resolved.token?.kind === 'enemigo') feedRage(attacker.id);
@@ -1505,15 +1508,17 @@ export function setupSockets(io) {
       body: JSON.stringify(sharedAttack),
     });
     io.to(roomName(campaignId)).emit('chat:new', attackMessage);
-    emitAttackVisual(campaignId, resolved, { hit, crit: critical });
+    emitAttackVisual(campaignId, resolved, {
+      hit, crit: critical, attacker: attacker.character_id ? { character: { id: attacker.character_id } } : { token: { id: attacker.map_token_id } },
+    });
 
     let damage = null;
     if (hit && option.damage.length) {
       const built = buildServerDamageRoll({
         components: option.damage,
         crit: critical,
-        label: `Daño de ${option.name}`,
-        actorName: attacker.name,
+        label: secret ? 'Daño' : `Daño de ${option.name}`,
+        actorName,
       });
       built.components = built.components.map((component) => ({
         ...component,
@@ -1553,8 +1558,8 @@ export function setupSockets(io) {
       userId,
       type: 'system',
       body: hit
-        ? `${attacker.name} aprovecha su reacción contra ${resolved.name}: impacta${critical ? ' (crítico)' : ''}.`
-        : `${attacker.name} aprovecha su reacción contra ${resolved.name}: falla.`,
+        ? `${actorName} aprovecha su reacción contra ${resolved.name}: impacta${critical ? ' (crítico)' : ''}.`
+        : `${actorName} aprovecha su reacción contra ${resolved.name}: falla.`,
     });
     io.to(roomName(campaignId)).emit('chat:new', resultNote);
     clearOpportunitiesForAttacker(attacker.id);
