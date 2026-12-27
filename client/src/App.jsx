@@ -20,6 +20,7 @@ import CharacterSheetPage from './pages/CharacterSheetPage.jsx';
 import CharacterWizardPage from './pages/CharacterWizardPage.jsx';
 import ParchmentShell from './components/ParchmentShell.jsx';
 import DiceOverlay from './components/DiceOverlay.jsx';
+import ConcentrationPrompt from './components/ConcentrationPrompt.jsx';
 import ToastStack from './components/ToastStack.jsx';
 import { isDiceContext } from './lib/gameContext.js';
 
@@ -66,6 +67,7 @@ function Protected() {
       {/* Los avisos acompañan a toda la zona autenticada: el tirador es solo
           de la mesa, pero un error puede saltar en cualquier pantalla. */}
       <ToastStack />
+      <ConcentrationPrompt />
     </>
   );
 }

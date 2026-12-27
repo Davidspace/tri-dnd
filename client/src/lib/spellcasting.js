@@ -1,4 +1,5 @@
 import { api } from '../api.js';
+import { confirmingConcentration } from '../store/concentration.js';
 import { ABILITIES, spellAttackBonus, spellSaveDC, cantripDamageAtLevel } from './dnd.js';
 import { rollAttack, rollDamage } from './dice.js';
 
@@ -43,9 +44,11 @@ export async function castSpellRoll(char, spell, mode) {
   }
 }
 
-/** Pide al servidor que gaste el espacio. Falla con el motivo si no se puede. */
+/** Pide al servidor que gaste el espacio. Si se cancela, `cancelled`. Falla con el motivo si no se puede. */
 export function castWithSlot(characterId, spellIndex, slotLevel) {
-  return api(`/characters/${characterId}/lanzar`, { method: 'POST', body: { spellIndex, slotLevel } });
+  return confirmingConcentration((replaceConcentration) =>
+    api(`/characters/${characterId}/lanzar`, { method: 'POST', body: { spellIndex, slotLevel, replaceConcentration } })
+      .catch((error) => { if (error.data?.concentration) return error.data; throw error; }));
 }
 
 /** Tira los dados que devolvió el lanzamiento («2d8», «4d6 + 3»), o null si es una cifra fija. */

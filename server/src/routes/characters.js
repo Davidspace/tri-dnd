@@ -8,11 +8,12 @@ import { AVATAR_UPLOADS_DIR } from '../config.js';
 import { extensionForMimeType } from '../utils/uploads.js';
 import { generateAvatarImage } from '../services/avatarImageGeneration.js';
 import { notifyCampaignLevel, notifyCampaignMap, notifyCharacter, notifyCombat, notifyCombatVisual, postSystemMessage } from '../services/liveMap.js';
-import { resetDeathSaves, startDeathSaves } from '../services/turnEconomy.js';
+import { concentrationConflict } from '../services/concentration.js';
+import { replaceConcentration, resetDeathSaves, startDeathSaves } from '../services/turnEconomy.js';
 import { DEATH_STATES } from '../services/combatLifecycle.js';
 import { computeArmorClass, validateInventory } from '../rules/equipment.js';
 import { wearingUnproficientArmor } from '../rules/proficiency.js';
-import { lastCast, spellDataForCharacter, spellRoll } from '../services/characterSpells.js';
+import { lastCast, spellDataForCharacter, spellFacts, spellRoll } from '../services/characterSpells.js';
 import { adjustSlots, castNarration, chooseSlot, rememberCast, slotState, spendSlot } from '../services/spellSlots.js';
 import { combatProficienciesForClass } from '../services/classProficiencies.js';
 import {
@@ -177,6 +178,13 @@ charactersRouter.post('/:id/dados-de-golpe', (req, res) => {
   res.json({ character: serialize(updated), healed: result.healed, hitDice: result.hitDice });
 });
 
+// Alcance, duración, ritual y concentración de lo que sabe la ficha, para
+// filtrar el libro. La ficha guarda solo lo necesario para tirar.
+charactersRouter.get('/:id/conjuros', (req, res) => {
+  const row = getOwned(req, res);
+  if (row) res.json({ spells: spellFacts(row) });
+});
+
 // Lanzar desde la ficha: el servidor gasta el espacio y devuelve los dados ya
 // escalados a ese nivel. La tirada la hace después quien lanza.
 charactersRouter.post('/:id/lanzar', (req, res) => {
@@ -192,6 +200,10 @@ charactersRouter.post('/:id/lanzar', (req, res) => {
   const data = { ...spell.data, name: spell.known.name ?? spell.data.name };
   const slot = chooseSlot(row, Number(data.level) || 0, req.body?.slotLevel);
   if (slot.error) return res.status(400).json({ error: slot.error });
+  const caster = data.concentration && row.campaign_id
+    ? db.prepare('SELECT * FROM combatants WHERE campaign_id = ? AND character_id = ?').get(row.campaign_id, row.id) : null;
+  const conflict = concentrationConflict(caster, data, req.body?.replaceConcentration);
+  if (conflict) return res.status(409).json(conflict);
 
   const remaining = spendSlot(row.id, slot.level);
   // Un conjuro de ataque queda abierto: su daño se tira después.
@@ -199,6 +211,10 @@ charactersRouter.post('/:id/lanzar', (req, res) => {
   if (row.campaign_id && slot.level > 0) {
     postSystemMessage(row.campaign_id, castNarration(row.name, data, slot.level, remaining), { hidden: row.kind === 'boss', userId: req.user.id });
     notifyCharacter(row.campaign_id, row.id);
+  }
+  if (caster) {
+    replaceConcentration(row.campaign_id, caster.id, data.name);
+    notifyCombat(row.campaign_id);
   }
   res.json({
     slotLevel: slot.level,

@@ -49,6 +49,7 @@ import { buildFallDamageRoll, fallDiceForFeet } from './services/fallDamage.js';
 import { buildPerceptionRoll, discoverableTrapIds } from './services/perception.js';
 import {
   abilityModifier,
+  concentrationConflict,
   concentrationDC,
   concentrationSaveBonus,
   buildConcentrationSaveRoll,
@@ -83,6 +84,7 @@ import {
   storeRolledInitiative,
   setManualInitiative,
   initiativeSummary,
+  replaceConcentration,
   setConcentration,
   monsterSpeedFeet,
   startTurnFor,
@@ -4437,7 +4439,7 @@ export function setupSockets(io) {
       });
     });
 
-    async function castBoardSpell({ campaignId, characterId, spellIndex, aim, target, slotLevel }, cb) {
+    async function castBoardSpell({ campaignId, characterId, spellIndex, aim, target, slotLevel, replaceConcentration: replace }, cb) {
       const membership = getMembership(campaignId, user.id);
       if (!membership) return cb?.({ error: 'No perteneces a esta campaña' });
       const character = db
@@ -4592,6 +4594,8 @@ export function setupSockets(io) {
           return cb?.({ error: 'Las condiciones actuales impiden lanzar este ataque' });
         }
       }
+      const conflict = concentrationConflict(attackerCombatant, data, replace);
+      if (conflict) return cb?.(conflict);
       const combatActive = Boolean(
         db.prepare('SELECT combat_active FROM game_tables WHERE campaign_id = ?').get(campaignId)?.combat_active
       );
@@ -4864,10 +4868,7 @@ export function setupSockets(io) {
 
       // Volver a lanzar un conjuro de concentración suelta a quien sostenía.
       if (data.concentration && attackerCombatant) {
-        emitConditionExpirations(campaignId, dropUnsustainedConditions(campaignId, attackerCombatant.id));
-      }
-      if (data.concentration && attackerCombatant) {
-        setConcentration(campaignId, attackerCombatant.id, data.name);
+        emitConditionExpirations(campaignId, replaceConcentration(campaignId, attackerCombatant.id, data.name));
       }
       for (const outcome of affected) {
         const row = outcome.target.combatant && db.prepare('SELECT * FROM combatants WHERE id = ?').get(outcome.target.combatant.id);

@@ -20,6 +20,7 @@ import { uploadCharacterAvatar, generateCharacterAvatar, removeCharacterAvatar }
 import { useCharacter } from '../hooks/useCharacter.js';
 import { useDice } from '../store/dice.js';
 import { useRoom } from '../store/socket.js';
+import SpellBookFilters from '../components/SpellBookFilters.jsx';
 import SpellCast from '../components/SpellCast.jsx';
 import ClassResources from '../components/ClassResources.jsx';
 import SpellSlots from '../components/SpellSlots.jsx';
@@ -882,8 +883,9 @@ export default function CharacterSheetPage() {
               {(char.spells.known ?? []).length === 0 ? (
                 <p className="text-sm text-bone/50">Sin hechizos conocidos.</p>
               ) : (
-                <ul className="space-y-1.5">
-                  {[...(char.spells.known ?? [])]
+                <SpellBookFilters characterId={id} spells={char.spells.known} prepared={char.spells.prepared ?? []} editable={editable}>
+                {(spells, facts) => <ul className="space-y-1.5">
+                  {[...spells]
                     .sort((a, b) => a.level - b.level || a.name.localeCompare(b.name))
                     .map((spell) => (
                       <li key={spell.index} className={`sheet-spell${Number(spell.level) === 0 || preparedSet.has(spell.index) ? ' is-ready' : ''}`}>
@@ -908,6 +910,7 @@ export default function CharacterSheetPage() {
                               {spell.level === 0 ? 'truco' : `nv. ${spell.level}`}
                               {spell.school && ` · ${SCHOOL_NAMES[spell.school] ?? spell.school}`}
                             </span>
+                            {facts(spell) && <span className="block text-xs text-bone/60">{facts(spell)}</span>}
                           </span>
                           {(editable || Number(spell.level) === 0) && (
                             <SpellCast char={rulesChar} spell={spell} onRoll={onRoll} beforeCast={flush} onCast={setResources}
@@ -927,7 +930,8 @@ export default function CharacterSheetPage() {
                         </div>
                       </li>
                     ))}
-                </ul>
+                </ul>}
+                </SpellBookFilters>
               )}
             </Card>
           </SheetPanel>

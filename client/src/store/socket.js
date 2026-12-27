@@ -7,6 +7,7 @@ import { statusChanges } from '../features/tactical-map/domain/combatFeedback.js
 import { spellFlightMs } from '../features/tactical-map/domain/spellFx.js';
 import { loadOverrides, play } from '../lib/sfx/index.js';
 import { api } from '../api.js';
+import { confirmingConcentration } from './concentration.js';
 import { useReveal } from './reveal.js';
 import { useAuth } from './auth.js';
 
@@ -611,9 +612,9 @@ export const useRoom = create((set, get) => ({
   castBoardSpell(payload) {
     const { campaignId } = get();
     if (!socket || !campaignId) return Promise.resolve({ error: 'Sin conexión con la mesa' });
-    return new Promise((resolve) =>
-      socket.emit('combate:lanzar-conjuro', { campaignId, ...payload }, resolve)
-    );
+    return confirmingConcentration((replaceConcentration) => new Promise((resolve) =>
+      socket.emit('combate:lanzar-conjuro', { campaignId, ...payload, replaceConcentration }, resolve)
+    ));
   },
 
   // --- Economía de turno (Fase 8.5) ---------------------------------

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { castSpellRoll, castWithSlot, spellRollFrom } from '../lib/spellcasting.js';
 import { slotLevels, slotReason } from '../lib/spellSlots.js';
 
@@ -15,6 +15,7 @@ export default function SpellCast({ char, spell, blocked, onRoll, onCast, before
   const [chosen, setChosen] = useState(null);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const button = useRef(null);
   const attack = async () => onRoll(await castSpellRoll(char, spell, 'attack'));
 
   if (!Number(spell.level)) {
@@ -39,6 +40,11 @@ export default function SpellCast({ char, spell, blocked, onRoll, onCast, before
     try {
       await beforeCast?.();
       const result = await castWithSlot(char.id, spell.index, slotLevel);
+      if (result.cancelled) {
+        // El botón estaba desactivado mientras se preguntaba: recupera el foco.
+        requestAnimationFrame(() => button.current?.focus());
+        return;
+      }
       onCast(result.resources);
       if (spell.attackType) await attack();
       else {
@@ -73,7 +79,7 @@ export default function SpellCast({ char, spell, blocked, onRoll, onCast, before
         </select>
       )}
       <span title={reason ?? undefined}>
-        <button type="button" onClick={launch} disabled={busy || Boolean(reason)}
+        <button ref={button} type="button" onClick={launch} disabled={busy || Boolean(reason)}
           aria-label={`Lanzar ${spell.name}`} aria-description={reason ?? undefined}
           className={`${rollButton} border-violet-300/50 text-violet-200 hover:bg-violet-300/10`}>Lanzar</button>
       </span>

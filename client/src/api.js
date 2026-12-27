@@ -10,7 +10,8 @@ export async function api(path, { method = 'GET', body, signal } = {}) {
   });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.error || `Error ${res.status}`);
+    // `data` deja leer lo que acompaña al error (p. ej. qué hay que confirmar).
+    throw Object.assign(new Error(data.error || `Error ${res.status}`), { status: res.status, data });
   }
   return data;
 }

@@ -747,6 +747,14 @@ export function setConcentration(campaignId, combatantId, spell) {
   return { ok: true, spell: clean };
 }
 
+/** Lanza un conjuro de concentración: lo que sostenía ese lanzador, y solo eso, termina. */
+export function replaceConcentration(campaignId, combatantId, spell) {
+  const ended = dropUnsustainedConditions(campaignId, combatantId);
+  db.prepare('UPDATE combatants SET fly_speed = NULL, fly_rounds = NULL, fly_caster_id = NULL WHERE fly_caster_id = ?').run(combatantId);
+  setConcentration(campaignId, combatantId, spell);
+  return ended;
+}
+
 // Pone a un combatiente PJ "agonizando": 0 salvaciones de muerte pendientes.
 // Se llama al caer a 0 PG. Idempotente si ya estaba agonizando con marcas.
 export function startDeathSaves(combatantId) {

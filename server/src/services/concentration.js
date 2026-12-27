@@ -30,6 +30,17 @@ export function concentrationDC(damage) {
   return Math.max(10, Math.floor(dealt / 2));
 }
 
+/**
+ * Lanzar otro conjuro de concentración termina el anterior, así que se pide
+ * confirmación antes de gastar nada. `replace` es el que acepta perder quien
+ * lanza: si entretanto sostiene otro, se vuelve a preguntar.
+ */
+export function concentrationConflict(combatant, data, replace) {
+  const current = combatant?.concentration_spell;
+  if (!data?.concentration || !current || replace === current) return null;
+  return { error: `Ya te concentras en ${current}`, concentration: { current, next: data.name } };
+}
+
 /** Bonificador de la salvación de Constitución de un PJ (mod. CON + competencia si la tiene). */
 export function concentrationSaveBonus(character) {
   const abilities = parseJson(character?.abilities, {});

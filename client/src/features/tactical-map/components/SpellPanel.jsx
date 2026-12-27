@@ -91,6 +91,7 @@ export default function SpellPanel({
             <p>{casting.cost} · {Number(selection.spell.level) ? `Gasta un espacio de nivel ${selection.slotLevel}` : 'Truco'}</p>
             {trace?.block ? <p className="text-orange-300">{trace.block.label}</p>
               : trace?.cover.length > 0 && <p>Posible cobertura por {trace.cover.join(', ')} · decide el DM</p>}
+            {selection.data.concentration && <p>{combatant?.concentration ? `Dejarás de concentrarte en ${combatant.concentration}` : 'Requiere concentración'}</p>}
             {allies?.length > 0 && <p className="font-semibold text-orange-300">Riesgo de fuego amigo · {allies.join(', ')}</p>}
           </div>}
           {!selection.aim && casting.reason && <p role="alert" className="text-sm text-red-200">{casting.reason}</p>}

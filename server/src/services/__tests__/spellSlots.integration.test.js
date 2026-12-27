@@ -208,3 +208,56 @@ test('fallar, abarcar a varios o lanzar dos veces a la vez gasta lo justo', { ti
   assert.equal(race.filter(({ status }) => status === 'fulfilled').length, 1);
   assert.deepEqual(used(mage), { 1: 3 });
 }));
+
+test('cambiar de concentración se confirma: cancelar no gasta y aceptar quita solo lo propio', { timeout: 40000 }, () => setup(async ({ server, db, campaignId, create, player, asDm, asPlayer, used }) => {
+  for (const [index, name] of [['hex', 'Maleficio'], ['witch-bolt', 'Rayo de bruja']]) {
+    db.prepare("INSERT INTO srd_entries (category, idx, name_en, data) VALUES ('spells', ?, ?, ?)")
+      .run(index, name, JSON.stringify({ index, name, level: 1, range: '90 feet', duration: 'Up to 1 hour', ritual: false, concentration: true, casting_time: '1 action' }));
+  }
+  const book = JSON.stringify({ known: [{ index: 'hex', name: 'Maleficio', level: 1 }, { index: 'witch-bolt', name: 'Rayo de bruja', level: 1 }, { index: 'magic-missile', name: 'Proyectil mágico', level: 1 }], prepared: ['hex', 'witch-bolt', 'magic-missile'] });
+  const mage = create('Elda', 'wizard', 2);
+  const other = create('Vael', 'wizard', 2);
+  db.prepare('UPDATE characters SET spells=? WHERE id IN (?,?)').run(book, mage, other);
+  await asDm('GET', `/campaigns/${campaignId}/mapa-activo`);
+  db.prepare('UPDATE game_tables SET combat_active=0 WHERE campaign_id=?').run(campaignId);
+  db.prepare('UPDATE map_character_tokens SET x=24, y=29 WHERE character_id=?').run(mage);
+  const dragon = db.prepare('SELECT id, map_token_id AS token FROM combatants WHERE campaign_id=? AND primordial_parts IS NOT NULL').get(campaignId);
+  const fighter = (id, spell) => {
+    db.prepare('DELETE FROM combatants WHERE character_id=?').run(id);
+    return Number(db.prepare("INSERT INTO combatants (campaign_id,kind,character_id,name,hp_max,hp_current,concentration_spell) SELECT campaign_id,'pj',id,name,20,20,? FROM characters WHERE id=?").run(spell, id).lastInsertRowid);
+  };
+  const [own, ally] = [fighter(mage, 'Maleficio'), fighter(other, 'Maleficio')];
+  const timer = (condition, casterId) => ({ condition, remaining: 10, timing: 'end', spell: { name: 'Maleficio', casterId, dc: 13, ability: 'wis' } });
+  db.prepare('UPDATE combatants SET conditions=?, condition_timers=? WHERE id=?')
+    .run(JSON.stringify(['asustado', 'envenenado']), JSON.stringify([timer('asustado', own), timer('envenenado', ally)]), dragon.id);
+  const state = () => ({
+    held: db.prepare('SELECT concentration_spell AS spell FROM combatants WHERE id=?').get(own).spell,
+    conditions: JSON.parse(db.prepare('SELECT conditions FROM combatants WHERE id=?').get(dragon.id).conditions), used: used(mage),
+  });
+  const before = { held: 'Maleficio', conditions: ['asustado', 'envenenado'], used: {} };
+  assert.deepEqual(state(), before);
+
+  const socket = await connectSocket(server, player);
+  await joinRoom(socket, campaignId);
+  const board = (spellIndex, replaceConcentration) => new Promise((resolve) => socket.emit('combate:lanzar-conjuro',
+    { campaignId, characterId: mage, spellIndex, slotLevel: 1, target: { kind: 'marcador', id: dragon.token }, replaceConcentration }, resolve));
+  const sheet = (replaceConcentration) => asPlayer('POST', `/characters/${mage}/lanzar`, { spellIndex: 'witch-bolt', slotLevel: 1, replaceConcentration });
+
+  assert.deepEqual((await board('witch-bolt')).concentration, { current: 'Maleficio', next: 'Rayo de bruja' });
+  const fromSheet = await sheet();
+  assert.deepEqual([fromSheet.status, fromSheet.body.concentration.current], [409, 'Maleficio']);
+  assert.ok((await board('witch-bolt', 'Otro')).concentration, 'aceptar perder otra cosa no vale');
+  assert.deepEqual(state(), before, 'sin confirmar se conservan el efecto y los espacios');
+  assert.equal((await board('magic-missile')).error, undefined, 'uno sin concentración no pregunta');
+  assert.equal(state().held, 'Maleficio');
+
+  const done = await board('witch-bolt', 'Maleficio');
+  assert.equal(done.error, undefined);
+  assert.deepEqual(state(), { held: 'Rayo de bruja', conditions: ['envenenado'], used: { 1: 2 } });
+  assert.equal(db.prepare('SELECT concentration_spell AS spell FROM combatants WHERE id=?').get(ally).spell, 'Maleficio');
+  assert.equal((await sheet('Rayo de bruja')).status, 200);
+  assert.deepEqual(state().used, { 1: 3 });
+
+  const { spells: facts } = (await asPlayer('GET', `/characters/${mage}/conjuros`)).body;
+  assert.deepEqual(facts.hex, { range: '90 feet', duration: 'Up to 1 hour', ritual: false, concentration: true });
+}));

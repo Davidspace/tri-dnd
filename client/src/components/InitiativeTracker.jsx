@@ -1,5 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import { api } from '../api.js';
+import { useConcentration } from '../store/concentration.js';
 import { useRoom } from '../store/socket.js';
 import { toastError } from '../store/toast.js';
 import { rollPool } from '../lib/dice.js';
@@ -90,6 +91,8 @@ export default function InitiativeTracker({ campaignId, isDm, userId }) {
 
   async function saveConcentration(combatant, spell) {
     setConcentrationFor(null);
+    const current = combatant.concentration;
+    if (spell?.trim() && current && spell.trim() !== current && !await useConcentration.getState().ask({ current, next: spell.trim() })) return;
     const resp = await room.setConcentration(combatant.id, spell);
     if (resp?.error) toastError(resp.error);
   }

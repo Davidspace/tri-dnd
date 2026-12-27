@@ -103,3 +103,19 @@ export function spellRoll(data, character, slotLevel) {
   const parts = spellDamageParts(data, character.level, slotLevel);
   return parts.length ? { kind: 'dano', dice: parts.map(({ dice }) => withCastingModifier(dice, character)) } : null;
 }
+
+/** Lo que hace falta para filtrar el libro, por índice de conjuro. */
+export function spellFacts(character) {
+  const facts = {};
+  for (const { index } of jsonValue(character.spells, {}).known ?? []) {
+    const row = String(index).startsWith('custom:')
+      ? db.prepare('SELECT data FROM custom_spells WHERE id = ? AND user_id = ?').get(Number(String(index).slice('custom:'.length)), character.user_id)
+      : db.prepare("SELECT data FROM srd_entries WHERE category = 'spells' AND idx = ?").get(index);
+    const data = row && jsonValue(row.data, null);
+    if (!data) continue;
+    facts[index] = {
+      range: data.range ?? null, duration: data.duration ?? null, ritual: Boolean(data.ritual), concentration: Boolean(data.concentration),
+    };
+  }
+  return facts;
+}

@@ -1458,6 +1458,8 @@ export default function TacticalMap({
               slotLevel: spellCast.slotLevel,
             });
             setSpellBusy(false);
+            // Cancelar la sustitución deja la mira como estaba.
+            if (response?.cancelled) return;
             if (response?.error) {
               setSpellError(response.error);
               return;
