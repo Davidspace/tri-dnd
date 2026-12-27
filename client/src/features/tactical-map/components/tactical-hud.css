@@ -224,6 +224,13 @@
 .tactical-journal-tabs > button[aria-pressed='true'] { border-color: #b9a177; color: #e4d1ab; background: linear-gradient(0deg, #b9a17714, transparent); }
 .tactical-journal-log { scrollbar-width: thin; scrollbar-color: #a48f6450 transparent; }
 .tactical-journal-event { border-block: 1px solid #ac99781c; padding: 10px 6px; color: #b7aa8e; font-size: 10px; letter-spacing: 0.045em; line-height: 1.7; }
+.tactical-journal-round { position: sticky; top: -16px; z-index: 2; margin-inline: -16px; padding: 6px 16px; border-block: 1px solid #ac997840; background: #141a19; color: #d9c79d; font-size: 12px; letter-spacing: 0.08em; }
+.tactical-journal-damage { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 6px; margin-top: 6px; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; letter-spacing: 0; line-height: 1.4; text-transform: none; }
+.tactical-journal-damage > * { padding: 2px 7px; border: 1px solid #ac997833; border-radius: 3px; color: #d5cbb5; }
+.tactical-journal-damage > :is([data-tone='resistance'], [data-tone='immunity'], [data-tone='half']) { border-color: #6f9fb055; color: #a9cfdc; }
+.tactical-journal-damage > [data-tone='vulnerability'] { border-color: #d6694f66; color: #f0a18c; }
+.tactical-journal-damage > strong { border-color: #c4a96a66; background: #c4a96a1a; color: #f0dfb4; }
+.tactical-journal-damage[data-critical] > strong { background: #c4a96a; color: #161b1a; }
 .tactical-journal-message { padding-left: 10px; border-left: 2px solid #a7906830; }
 .tactical-journal-composer { background: #060b0b55; padding-bottom: max(12px, env(safe-area-inset-bottom)); }
 .tactical-journal-composer input { min-height: 44px; border-color: #b5a4813b; background: #111817; }

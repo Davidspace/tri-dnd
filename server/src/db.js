@@ -1622,6 +1622,12 @@ export const migrations = [
     UPDATE characters SET death_state = 'normal' WHERE id = NEW.id;
   END;
   `,
+  // v89 — Registro por rondas (issue #87): en qué ronda pasó cada cosa y el
+  // desglose del daño, para que al recargar se lea igual que en directo.
+  `
+  ALTER TABLE chat_messages ADD COLUMN combat_round INTEGER;
+  ALTER TABLE chat_messages ADD COLUMN detail TEXT;
+  `,
 ];
 
 export function runMigrations() {

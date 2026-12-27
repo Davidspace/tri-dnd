@@ -4,6 +4,13 @@ import { textoContra, textoDelMargen, veredictoDe } from '../features/dice-tray/
 
 const ADVANTAGE_LABEL = { adv: 'ventaja', dis: 'desventaja' };
 const VEREDICTO_COLOR = { exito: 'text-gold', fallo: 'text-bone/55', critico: 'text-gold', pifia: 'text-blood' };
+// El borde distingue de un vistazo impacto, fallo, crítico y pifia; el texto lo dice igual.
+const CARD_TONE = {
+  exito: 'border-gold/20 border-l-gold/70 bg-night-950/60',
+  fallo: 'border-bone/15 border-l-bone/40 bg-night-950/60',
+  critico: 'border-gold/60 border-l-gold bg-gold/10',
+  pifia: 'border-blood/40 border-l-blood bg-blood/10',
+};
 // Reacciones a las tiradas (Fase 4, añadido): el mismo conjunto que acepta el servidor
 export const REACCIONES = ['🔥', '😱', '😂', '👏', '💀'];
 
@@ -66,6 +73,7 @@ export default function RollCard({ roll, authorName, compact = false, reactions 
       ? 'text-blood'
       : 'text-bone';
   const hasActor = Boolean(roll.actorName);
+  const tone = veredictoDe(roll.outcome)?.tono;
 
   const details = (
     <span className="text-sm text-bone/80">
@@ -82,7 +90,7 @@ export default function RollCard({ roll, authorName, compact = false, reactions 
   );
 
   return (
-    <div className="rounded-sm border border-gold/20 bg-night-950/60 px-3 py-2">
+    <div className={`rounded-sm border border-l-4 px-3 py-2 ${CARD_TONE[tone] ?? 'border-gold/20 bg-night-950/60'}`}>
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           {hasActor ? (

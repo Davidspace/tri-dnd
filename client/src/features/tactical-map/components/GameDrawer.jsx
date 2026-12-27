@@ -13,6 +13,7 @@ import {
   replaceMention,
   splitMessageReferences,
 } from '../../../lib/chatReferences.js';
+import { damageBreakdown, groupByRound } from '../domain/combatLog.js';
 import BestiaryJournalPanel from './BestiaryJournalPanel.jsx';
 import './tactical-hud.css';
 
@@ -59,12 +60,24 @@ function ReferencedText({ message, onOpenReference }) {
   });
 }
 
+function DamageBreakdown({ detail }) {
+  const breakdown = damageBreakdown(detail);
+  if (!breakdown) return null;
+  return (
+    <span className="tactical-journal-damage" data-critical={breakdown.critical || undefined}>
+      {breakdown.parts.map(({ text, tone }, index) => <span key={index} data-tone={tone}>{text}</span>)}
+      <strong>{breakdown.critical ? 'Daño crítico' : 'Daño final'} {breakdown.final}</strong>
+    </span>
+  );
+}
+
 function Message({ message, selfId, onOpenReference, onReact }) {
   if (message.type === 'system') {
     return (
-      <p className="tactical-journal-event py-1 text-center font-display text-xs uppercase tracking-widest text-gold/60">
+      <div className="tactical-journal-event py-1 text-center font-display text-xs uppercase tracking-widest text-gold/60">
         <NarratedText text={message.body} />
-      </p>
+        <DamageBreakdown detail={message.detail} />
+      </div>
     );
   }
   if (message.type === 'roll') {
@@ -322,14 +335,19 @@ export default function GameDrawer({ campaignId, isDm, userId, onClose }) {
                 El registro está vacío. Saluda al grupo o tira unos dados.
               </p>
             )}
-            {room.messages.map((m) => (
-              <Message
-                key={m.id}
-                message={m}
-                selfId={userId}
-                onOpenReference={openReference}
-                onReact={(messageId, emoji) => room.reactToMessage(messageId, emoji)}
-              />
+            {groupByRound(room.messages).map((group) => (
+              <section key={group.key} className="space-y-3" aria-label={group.round ? `Ronda ${group.round}` : undefined}>
+                {group.round && <h3 className="tactical-journal-round">Ronda {group.round}</h3>}
+                {group.messages.map((m) => (
+                  <Message
+                    key={m.id}
+                    message={m}
+                    selfId={userId}
+                    onOpenReference={openReference}
+                    onReact={(messageId, emoji) => room.reactToMessage(messageId, emoji)}
+                  />
+                ))}
+              </section>
             ))}
           </div>
           <form onSubmit={send} className="tactical-journal-composer border-t border-gold/15 p-3">

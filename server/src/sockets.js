@@ -234,6 +234,8 @@ function serializeMessage(row, reactions = null) {
     // Fase 4d: 'narracion' (el DM narra) o 'golpe-final' («¿cómo quieres
     // hacerlo?»). Se pintan como subtítulo sobre el tablero.
     style: row.style ?? null,
+    round: row.combat_round ?? null,
+    detail: row.detail ? JSON.parse(row.detail) : null,
     // Susurro (Fase 4, añadido): a quién va. Solo lo reciben autor, destinatario y DM.
     recipient: row.recipient_user_id ? { id: row.recipient_user_id, name: row.recipient_name ?? '—' } : null,
     reactions: reactions ?? {},
@@ -241,12 +243,19 @@ function serializeMessage(row, reactions = null) {
   };
 }
 
-function insertMessage({ campaignId, userId, type, body, hidden = false, references = [], style = null, recipientId = null }) {
+function currentRound(campaignId) {
+  const table = db.prepare('SELECT combat_active, combat_round FROM game_tables WHERE campaign_id = ?').get(campaignId);
+  return table?.combat_active ? table.combat_round : null;
+}
+
+function insertMessage({ campaignId, userId, type, body, hidden = false, references = [], style = null, recipientId = null, detail = null }) {
+  // El golpe que cierra el combate sigue siendo de su ronda, aunque se narre después.
+  const round = detail?.ronda ?? currentRound(campaignId);
   const info = db
     .prepare(
-      'INSERT INTO chat_messages (campaign_id, user_id, type, body, hidden, srd_references, style, recipient_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+      'INSERT INTO chat_messages (campaign_id, user_id, type, body, hidden, srd_references, style, recipient_user_id, combat_round, detail) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
     )
-    .run(campaignId, userId, type, body, hidden ? 1 : 0, JSON.stringify(references), style, recipientId);
+    .run(campaignId, userId, type, body, hidden ? 1 : 0, JSON.stringify(references), style, recipientId, round, detail ? JSON.stringify(detail) : null);
   const row = db
     .prepare(
       `SELECT m.*, u.display_name AS author_name, r.display_name AS recipient_name FROM chat_messages m
@@ -1135,10 +1144,12 @@ function announceInterruption(campaignId, tokenId, reason) {
 }
 
 function applyCombatDamage(campaignId, resolved, incoming, { source = 'attack', critical = false, save = null, by = resolved.attackerToken?.character_id } = {}) {
+  const ronda = currentRound(campaignId);
   const resolution = resolveDamageComponents(incoming.components, targetDamageProfile(resolved), { source });
   let damage = resolution.appliedTotal;
   const adjustments = damageAdjustmentText(resolution.components);
   let injuries = null;
+  const defenses = adjustments.length;
   if (resolved.part) {
     const result = strikePart(primordial(resolved.combatant), resolved.part, damage);
     injuries = JSON.stringify(result.wounds);
@@ -1309,7 +1320,19 @@ function applyCombatDamage(campaignId, resolved, incoming, { source = 'attack', 
         Boolean(critical || (detail.maxHp && damage >= Math.max(10, detail.maxHp / 3))),
     });
   }
-  return { body, detail };
+  // Lo que guarda el registro: público, así que de un enemigo solo dice que
+  // algo absorbió el golpe, nunca cuánto.
+  const log = {
+    ronda,
+    objetivo: resolved.name,
+    componentes: resolution.components.map(({ type, amount, applied, adjustment }) => ({ tipo: type, tirado: amount, aplicado: applied, ajuste: adjustment })),
+    mitad: save === 'half',
+    critico: Boolean(critical),
+    absorbido: resolved.kind === 'marcador' ? Boolean(detail.tempAbsorbed) : detail.tempAbsorbed,
+    notas: adjustments.slice(defenses),
+    final: damage,
+  };
+  return { body, detail, log };
 }
 
 // Valida al atacante de un evento de combate: personaje de la campaña, del
@@ -1509,6 +1532,7 @@ export function setupSockets(io) {
         userId,
         type: 'system',
         body: applied.body,
+        detail: applied.log,
       });
       io.to(roomName(campaignId)).emit('chat:new', damageNote);
       if (mapId) touchMap(mapId);
@@ -1652,7 +1676,7 @@ export function setupSockets(io) {
       if (fresh.error) continue;
       const components = saved ? halfDamage(damage.components) : damage.components.map((component) => ({ ...component }));
       const applied = applyCombatDamage(campaignId, fresh, { ...damage, components }, { save: saved ? 'half' : null });
-      postSystemMessage(campaignId, applied.body, { hidden: secret });
+      postSystemMessage(campaignId, applied.body, { hidden: secret, detail: applied.log });
       const defeated = target.kind === 'marcador' && applied.detail.defeated;
       if (after && !saved && !defeated) after(resolveCombatDamageTarget(campaignId, reference), target, secret);
     }
@@ -1867,8 +1891,8 @@ export function setupSockets(io) {
     const resolved = resolveCombatDamageTarget(campaignId, { kind, id });
     if (resolved.error) return undefined;
     const incoming = sanitizeDamageComponents([{ amount: roll.total, type: 'bludgeoning', magical: false }], roll.total, { forcedTypes: ['bludgeoning'] });
-    const { body } = applyCombatDamage(campaignId, resolved, incoming, { source: 'fall' });
-    return postSystemMessage(campaignId, `${combatant.name} cae ${feet} pies. ${body}`, { hidden });
+    const { body, log } = applyCombatDamage(campaignId, resolved, incoming, { source: 'fall' });
+    return postSystemMessage(campaignId, `${combatant.name} cae ${feet} pies. ${body}`, { hidden, detail: log });
   }
 
   function dropFromAir(campaignId, entry) {
@@ -2095,7 +2119,7 @@ export function setupSockets(io) {
   // Los eventos con disparador (Fase 19) publican mensajes de sistema desde
   // los servicios: firmados por el DM de la campaña y, si el evento es
   // oculto, filtrados igual que una tirada oculta (solo DM/autor los reciben)
-  bindChatPoster((campaignId, { body, hidden, userId }) => {
+  bindChatPoster((campaignId, { body, hidden, userId, detail }) => {
     const campaign = db
       .prepare('SELECT dm_user_id, solo_mode FROM campaigns WHERE id = ?')
       .get(campaignId);
@@ -2105,7 +2129,7 @@ export function setupSockets(io) {
     // del director. Las consecuencias privadas con autor sí llegan a ese PJ.
     if (campaign.solo_mode && hidden && userId == null) return;
     const senderId = userId ?? dmUserId;
-    const message = insertMessage({ campaignId, userId: senderId, type: 'system', body, hidden });
+    const message = insertMessage({ campaignId, userId: senderId, type: 'system', body, hidden, detail });
     broadcastMessage(campaignId, message, { senderId, dmUserId });
   });
 
@@ -3541,7 +3565,7 @@ export function setupSockets(io) {
             source: 'attack',
             critical,
           });
-          postSystemMessage(campaignId, applied.body);
+          postSystemMessage(campaignId, applied.body, { detail: applied.log });
           const mapId = getActiveMapId(campaignId);
           if (mapId) touchMap(mapId);
           notifyCampaignMap(campaignId);
@@ -4806,7 +4830,7 @@ export function setupSockets(io) {
               { ...damageRoll, components },
               { source: 'spell', critical: outcome.critical, save: outcome.saved ? 'half' : null, by: character.id }
             );
-            const note = insertMessage({ campaignId, userId: user.id, type: 'system', body: applied.body });
+            const note = insertMessage({ campaignId, userId: user.id, type: 'system', body: applied.body, detail: applied.log });
             io.to(roomName(campaignId)).emit('chat:new', note);
             if (applied.detail.defeated && outcome.target.kind === 'marcador') {
               recordFinalBlow(campaignId, { by: character.name, target: outcome.target.name });
@@ -4973,7 +4997,7 @@ export function setupSockets(io) {
       const rollMessage = insertMessage({ campaignId, userId: user.id, type: 'roll', body: JSON.stringify(rollWithOutcome(roll)) });
       io.to(roomName(campaignId)).emit('chat:new', rollMessage);
 
-      const { body, detail } = applyCombatDamage(campaignId, resolved, incoming, {
+      const { body, detail, log } = applyCombatDamage(campaignId, resolved, incoming, {
         source: 'attack',
         critical: impact.crit,
       });
@@ -4984,7 +5008,7 @@ export function setupSockets(io) {
       if (mapId) touchMap(mapId);
       notifyCampaignMap(campaignId);
 
-      const note = insertMessage({ campaignId, userId: user.id, type: 'system', body });
+      const note = insertMessage({ campaignId, userId: user.id, type: 'system', body, detail: log });
       io.to(roomName(campaignId)).emit('chat:new', note);
       // Fase 4d: quien derriba a un enemigo describe el golpe final
       if (detail.defeated && resolved.kind === 'marcador') {
@@ -5164,7 +5188,7 @@ export function setupSockets(io) {
       const rollMessage = insertMessage({ campaignId, userId: user.id, type: 'roll', body: JSON.stringify(rollWithOutcome(roll)) });
       io.to(roomName(campaignId)).emit('chat:new', rollMessage);
 
-      const { body, detail } = applyCombatDamage(campaignId, resolved, incoming, {
+      const { body, detail, log } = applyCombatDamage(campaignId, resolved, incoming, {
         source: 'attack',
         critical: impact.crit,
       });
@@ -5174,7 +5198,7 @@ export function setupSockets(io) {
       if (mapId) touchMap(mapId);
       notifyCampaignMap(campaignId);
 
-      const note = insertMessage({ campaignId, userId: user.id, type: 'system', body });
+      const note = insertMessage({ campaignId, userId: user.id, type: 'system', body, detail: log });
       io.to(roomName(campaignId)).emit('chat:new', note);
       cb?.({ ok: true, ...detail });
     });
@@ -5202,7 +5226,7 @@ export function setupSockets(io) {
         roll.total,
         { forcedTypes: ['bludgeoning'] }
       );
-      const { body, detail } = applyCombatDamage(campaignId, resolved, incoming, { source: 'fall' });
+      const { body, detail, log } = applyCombatDamage(campaignId, resolved, incoming, { source: 'fall' });
       broadcastCombat(campaignId);
 
       const mapId = getActiveMapId(campaignId);
@@ -5214,6 +5238,7 @@ export function setupSockets(io) {
         userId: user.id,
         type: 'system',
         body: `${resolved.name} cae ${feet} pies. ${body}`,
+        detail: log,
       });
       io.to(roomName(campaignId)).emit('chat:new', note);
       cb?.({ ok: true, feet, dice, roll, ...detail });

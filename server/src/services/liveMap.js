@@ -52,8 +52,8 @@ let chatPoster = null;
 export function bindChatPoster(fn) {
   chatPoster = fn;
 }
-export function postSystemMessage(campaignId, body, { hidden = false, userId = null } = {}) {
-  chatPoster?.(campaignId, { body, hidden, userId });
+export function postSystemMessage(campaignId, body, { hidden = false, userId = null, detail = null } = {}) {
+  chatPoster?.(campaignId, { body, hidden, userId, detail });
 }
 
 // Lo mismo para tiradas (Fase 4c): una salvación contra una zona de peligro o
