@@ -35,6 +35,7 @@ import {
   bindEnemyReactor,
   reactToMovement,
   postSystemMessage,
+  tokenIsSecret,
   notifyCampaignMap,
   notifyCharacter,
   notifyCombatStarted,
@@ -1134,6 +1135,12 @@ function emitAttackVisual(campaignId, resolved, { hit, roll, crit = false, attac
     critical: Boolean(crit),
     strong: Boolean(crit),
   });
+}
+
+// Una criatura que la mesa no ve ataca: se publican los dados, no quién es.
+const HIDDEN_ACTOR = 'Alguien oculto';
+function hiddenRoll({ label, actorName, ...roll }, text) {
+  return { ...roll, label: text, actorName: HIDDEN_ACTOR };
 }
 
 // El motivo solo viaja si la mesa ve al dragón.
@@ -5111,7 +5118,9 @@ export function setupSockets(io) {
       const crit = hit && (naturalCrit || effects.autoCrit);
       const outcome = attackOutcome({ hit, crit, fumble: roll.fumble, targetName: resolved.name, ac: resolved.ac, effects });
 
-      const sharedRoll = rollWithOutcome(crit && !naturalCrit ? { ...roll, crit: true, forcedCrit: true } : roll, outcome);
+      const secret = tokenIsSecret(tokenId);
+      const shown = secret ? hiddenRoll(roll, 'Ataque') : roll;
+      const sharedRoll = rollWithOutcome(crit && !naturalCrit ? { ...shown, crit: true, forcedCrit: true } : shown, outcome);
       const rollMessage = insertMessage({ campaignId, userId: user.id, type: 'roll', body: JSON.stringify(sharedRoll) });
       io.to(roomName(campaignId)).emit('chat:new', rollMessage);
       emitAttackVisual(campaignId, resolved, {
@@ -5121,8 +5130,8 @@ export function setupSockets(io) {
         weapon: actionData,
       });
 
-      const attackerName = attackerToken?.name ?? 'El enemigo';
-      const weapon = ` con ${attackName.slice(0, 40)}`;
+      const attackerName = secret ? HIDDEN_ACTOR : attackerToken?.name ?? 'El enemigo';
+      const weapon = secret ? '' : ` con ${attackName.slice(0, 40)}`;
       const note = insertMessage({
         campaignId,
         userId: user.id,
@@ -5132,7 +5141,7 @@ export function setupSockets(io) {
             ? `${attackerName} ataca a ${resolved.name}${weapon}: ¡impacta!${crit ? ' (crítico)' : ''}`
             : `${attackerName} ataca a ${resolved.name}${weapon}: falla.${roll.fumble ? ' (pifia)' : ''}`
         }${
-          multiattackResolved?.length
+          multiattackResolved?.length && !secret
             ? ` Multiataque resuelto: ${multiattackResolved
                 .map((entry) => `${entry.count}× ${entry.actionName}`)
                 .join(' + ')}.`
@@ -5185,7 +5194,7 @@ export function setupSockets(io) {
         silvered: false,
         adamantine: false,
       }));
-      const rollMessage = insertMessage({ campaignId, userId: user.id, type: 'roll', body: JSON.stringify(rollWithOutcome(roll)) });
+      const rollMessage = insertMessage({ campaignId, userId: user.id, type: 'roll', body: JSON.stringify(rollWithOutcome(tokenIsSecret(tokenId) ? hiddenRoll(roll, 'Daño') : roll)) });
       io.to(roomName(campaignId)).emit('chat:new', rollMessage);
 
       const { body, detail, log } = applyCombatDamage(campaignId, resolved, incoming, {

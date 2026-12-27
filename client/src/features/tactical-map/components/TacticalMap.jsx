@@ -9,6 +9,7 @@ import { absoluteToBoard, boardToAbsolute, worldToGrid, gridToWorld } from '../d
 import { elementColor, spellElement } from '../domain/elements.js';
 import { canMoveToken } from '../domain/permissions.js';
 import { isOutOfCombat, turnControl } from '../domain/turnControl.js';
+import OffTurnNotice from './OffTurnNotice.jsx';
 import { CAMERA_KEYS, matchShortcut } from '../domain/shortcuts.js';
 import { targetRangeState, weaponRangeCells } from '../domain/weaponSlots.js';
 import { useMonsterAttacks } from '../hooks/useMonsterAttacks.js';
@@ -1190,6 +1191,12 @@ export default function TacticalMap({
     setCameraCommand({ type, ...extra, issuedAt: Date.now() });
   }
 
+  // Recuperar la acción tras mover la vista por tu cuenta.
+  const canFollowTurn = Boolean(combat.active && activeToken);
+  function followTurn() {
+    sendCameraCommand('focus', { x: activeToken.position.x, z: activeToken.position.z });
+  }
+
   // Inclinación de la cámara por escalones: de cenital (0°, plano puro) a
   // 46° (el tablero se ve claramente en escorzo). Con la cámara ortográfica
   // el suelo se comprime cos(ángulo) en vertical: a 22° era solo un 7% y no
@@ -1232,6 +1239,7 @@ export default function TacticalMap({
         if (focus) sendCameraCommand('focus', { x: focus.position.x, z: focus.position.z });
         else sendCameraCommand('center');
       }
+      if (action === 'turno' && canFollowTurn) followTurn();
       if (action === 'inclinarMas') adjustTilt(1);
       if (action === 'inclinarMenos') adjustTilt(-1);
       if (action === 'acercar') sendCameraCommand('zoom-in');
@@ -1359,6 +1367,8 @@ export default function TacticalMap({
       {hurtKey > 0 && <div key={hurtKey} className="hud-damage" aria-hidden="true" />}
       {/* Fase 4c: la trampa salta en todas las pantallas */}
       <TrapAlert alert={trapAlert} />
+      {combat.active && <OffTurnNotice visuals={combatVisuals} combatants={combat.combatants} tokens={map.tokens}
+        ownCharacterId={ownCharacterId} onFocus={(point) => sendCameraCommand('focus', point)} />}
       {/* Fase 3 (añadido): quién te ataca */}
       {incomingAttack && (
         <div className="pointer-events-none absolute inset-x-0 top-[26vh] z-20 flex justify-center px-4">
@@ -1970,6 +1980,7 @@ export default function TacticalMap({
           editorHref={editorHref}
           showArchive={showArchive}
           onCenter={() => sendCameraCommand('center')}
+          onFollowTurn={canFollowTurn ? followTurn : null}
           onZoomIn={() => sendCameraCommand('zoom-in')}
           onZoomOut={() => sendCameraCommand('zoom-out')}
           onRotateLeft={() => sendCameraCommand('rotate', { dir: -1 })}

@@ -6,6 +6,7 @@ import { TILT_INITIAL, MIN_ZOOM, MAX_ZOOM, combatFrame, combatZoom, fitBoardZoom
 
 import { cinematicPose, duelFrame, tremor } from '../domain/cinematic.js';
 import { attackReaction } from '../domain/tokenMotion.js';
+import { inView } from '../domain/offTurn.js';
 import { gridToWorld } from '../domain/grid.js';
 
 // Orientación (inclinación y azimut) y sus topes viven en domain/camera.js:
@@ -231,6 +232,10 @@ export default function TacticalCamera({ map, command, onViewChange, intensity, 
       const firstTurn = autoCombat && !combatFocus.current;
       const reframe = firstTurn || (autoCombat && combatFocus.current.titan);
       let point = { x: command.x, z: command.z };
+      // Con movimiento reducido, un cambio de turno no mueve la vista si quien
+      // actúa ya está en pantalla.
+      if (reducedMotion && autoCombat && !firstTurn &&
+          inView(point, targetRef.current, cameraRef.current.zoom, viewRef.current, size)) return;
       if (autoCombat) {
         combatFocus.current = { ...point, titan: command.titan };
         if (command.titan) cameraRef.current.zoom = titanZoom(map, size);

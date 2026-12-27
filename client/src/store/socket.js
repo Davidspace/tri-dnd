@@ -170,8 +170,8 @@ export const useRoom = create((set, get) => ({
     });
     function showCombatVisual(visual) {
       const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const { active, round } = get().combat;
-      const entry = { id, createdAt: Date.now(), ...visual, round: active ? round : null };
+      const { active, round, turnId } = get().combat;
+      const entry = { id, createdAt: Date.now(), ...visual, round: active ? round : null, turnId: active ? turnId : null };
       set((state) => ({
         combatVisuals: [...state.combatVisuals.slice(-19), entry],
         recentEffects: ['hit', 'miss', 'heal', 'damage', 'defense', 'status'].includes(entry.type)

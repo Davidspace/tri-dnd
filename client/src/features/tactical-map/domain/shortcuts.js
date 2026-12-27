@@ -41,6 +41,7 @@ export const CAMERA_KEYS = {
   rotarIzquierda: 'q',
   rotarDerecha: 'e',
   centrar: 'f',
+  turno: 'g',
   inclinarMas: 'r',
   inclinarMenos: 't',
   acercar: ['+', '='],

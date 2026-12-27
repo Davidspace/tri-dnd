@@ -58,6 +58,15 @@ export function combatFrame(map, viewport, point, zoom, view) {
   return { x: point.x + (x * cos + z * sin) / zoom, z: point.z + (z * cos - x * sin) / zoom };
 }
 
+/** Dónde cae un punto del suelo en pantalla, en píxeles desde su centro. */
+export function projectBoardPoint(point, target, zoom, view) {
+  const dx = point.x - target.x;
+  const dz = point.z - target.z;
+  const cos = Math.cos(view.azimuth);
+  const sin = Math.sin(view.azimuth);
+  return { x: (dx * cos - dz * sin) * zoom, y: (dx * sin + dz * cos) * Math.cos(view.tilt) * zoom };
+}
+
 /**
  * Órbita por arrastre: horizontal gira el tablero, vertical lo inclina.
  * Arrastrar hacia arriba levanta la vista (más escorzo), como en cualquier

@@ -73,6 +73,25 @@ test('impacto, fallo y media salvación se distinguen igual en directo y tras re
     assert.equal(flame.mitad, true);
     assert.deepEqual(flame.componentes, [{ tipo: 'fire', tirado: Math.floor(rolled / 2), aplicado: Math.floor(Math.floor(rolled / 2) / 2), ajuste: 'resistance' }]);
     assert.equal(flame.final, flame.componentes[0].aplicado);
+
+    // Una criatura oculta ataca: la mesa ve los dados, no quién ni desde dónde (#86).
+    const seen = collect(socket, 'combat:visual');
+    const directed = collect(dmSocket, 'combat:visual');
+    const before = live.length;
+    const strike = { campaignId, tokenId: enemy.id, actionName: 'Ataque manual', manualMelee: true, target: { kind: 'personaje', id } };
+    const lunge = () => emitAck(dmSocket, 'combate:atacar-marcador', { ...strike, roll: { kind: 'attack', total: 25, advantage: 'none', label: 'Ataque de Salamandra', actorName: 'Salamandra' } });
+    db.prepare('UPDATE game_tables SET combat_active=0 WHERE campaign_id=?').run(campaignId);
+    db.prepare("UPDATE map_tokens SET hidden=1, name='Salamandra' WHERE id=?").run(enemy.id);
+    const { attackId } = await lunge();
+    await emitAck(dmSocket, 'combate:danio-marcador', { ...strike, attackId, roll: { kind: 'damage', total: 2, label: 'Daño de Salamandra', actorName: 'Salamandra' } });
+    await emitAck(socket, 'roll:send', { campaignId, roll: { label: 'Fin', formula: '1d20', total: 9, groups: [], modifier: 0 } });
+    assert.deepEqual(seen.map(({ type }) => type), ['hit', 'damage']);
+    assert.ok(!JSON.stringify([seen, live.slice(before)]).match(/Salamandra|mapTokenId|projectile/));
+    assert.equal(directed[0].from.mapTokenId, enemy.id, 'quien dirige sí lo sabe');
+    db.prepare('UPDATE map_tokens SET hidden=0 WHERE id=?').run(enemy.id);
+    await lunge();
+    await emitAck(socket, 'roll:send', { campaignId, roll: { label: 'Fin', formula: '1d20', total: 9, groups: [], modifier: 0 } });
+    assert.equal(seen.at(-1).from.mapTokenId, enemy.id);
   } finally {
     db.close();
     await server.stop();

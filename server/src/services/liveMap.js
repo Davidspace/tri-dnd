@@ -138,7 +138,35 @@ export function notifyCombatVisual(campaignId, visual) {
       WHERE c.id=? AND c.kind='pj' AND c.campaign_id=? AND g.combat_active=1`).get(visual.characterId, campaignId);
     if (pj) recordRecovery(campaignId, pj.name, visual.value);
   }
-  ioRef?.to(`campaign:${campaignId}`).emit('combat:visual', visual);
+  const room = `campaign:${campaignId}`;
+  const shown = publicVisual(visual);
+  if (shown === visual) {
+    ioRef?.to(room).emit('combat:visual', visual);
+    return;
+  }
+  // Algo de esta acción está oculto: entera solo la ve quien dirige.
+  const { dm_user_id: dmUserId, solo_mode: solo } = db.prepare('SELECT dm_user_id, solo_mode FROM campaigns WHERE id = ?').get(campaignId);
+  for (const id of ioRef?.sockets.adapter.rooms.get(room) ?? []) {
+    const socket = ioRef.sockets.sockets.get(id);
+    const own = !solo && socket?.data.user.id === dmUserId ? visual : shown;
+    if (own) socket?.emit('combat:visual', own);
+  }
+}
+
+/** Una criatura escondida o en una sala sin revelar no existe para la mesa. */
+export function tokenIsSecret(tokenId) {
+  return tokenId != null && Boolean(db.prepare(`SELECT 1 FROM map_tokens t LEFT JOIN map_rooms r ON r.id = t.room_id
+    WHERE t.id = ? AND (t.hidden = 1 OR COALESCE(r.revealed, 1) = 0)`).get(tokenId));
+}
+
+// Ni quién actúa ni desde dónde: sin la referencia tampoco queda proyectil que
+// dibujar. Si lo oculto es el objetivo, no se enseña nada.
+function publicVisual(visual) {
+  if (tokenIsSecret(visual.mapTokenId) || tokenIsSecret(visual.to?.mapTokenId)) return null;
+  if (!tokenIsSecret(visual.from?.mapTokenId)) return visual;
+  if (visual.type === 'proyectil') return null;
+  const { from, projectileKind, ...rest } = visual;
+  return { ...rest, from: null };
 }
 
 export function notifyBestiary(campaignId) {

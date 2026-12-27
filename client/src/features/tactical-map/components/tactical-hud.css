@@ -224,6 +224,11 @@
 .tactical-journal-tabs > button[aria-pressed='true'] { border-color: #b9a177; color: #e4d1ab; background: linear-gradient(0deg, #b9a17714, transparent); }
 .tactical-journal-log { scrollbar-width: thin; scrollbar-color: #a48f6450 transparent; }
 .tactical-journal-event { border-block: 1px solid #ac99781c; padding: 10px 6px; color: #b7aa8e; font-size: 10px; letter-spacing: 0.045em; line-height: 1.7; }
+.off-turn-notice { position: absolute; inset-inline: 0; top: 11.5rem; z-index: 21; display: flex; align-items: center; gap: 12px; width: fit-content; max-width: calc(100% - 32px); margin-inline: auto; padding: 6px 6px 6px 14px; border: 1px solid #d2a35a80; border-radius: 4px; background: #0b1010ee; color: #e8dfcc; font-size: 13px; box-shadow: 0 10px 24px #0008; }
+.off-turn-notice strong { margin-right: 8px; color: #f0c98a; font-weight: 600; }
+.off-turn-notice button { min-width: 44px; min-height: 36px; padding-inline: 10px; border: 1px solid #d2a35a66; border-radius: 3px; color: #f0dfb4; }
+.off-turn-notice button:hover { background: #d2a35a26; }
+@media (min-width: 768px) { .off-turn-notice { top: 7.5rem; } }
 .tactical-journal-round { position: sticky; top: -16px; z-index: 2; margin-inline: -16px; padding: 6px 16px; border-block: 1px solid #ac997840; background: #141a19; color: #d9c79d; font-size: 12px; letter-spacing: 0.08em; }
 .tactical-journal-damage { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 6px; margin-top: 6px; font-family: ui-sans-serif, system-ui, sans-serif; font-size: 11px; letter-spacing: 0; line-height: 1.4; text-transform: none; }
 .tactical-journal-damage > * { padding: 2px 7px; border: 1px solid #ac997833; border-radius: 3px; color: #d5cbb5; }

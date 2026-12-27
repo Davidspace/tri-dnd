@@ -117,6 +117,7 @@ export default function MapControls({
   dragonSpan, onDragonSpan,
   cinema, onCinema,
   onCenter,
+  onFollowTurn,
   onZoomIn,
   onZoomOut,
   onRotateLeft,
@@ -212,6 +213,11 @@ export default function MapControls({
             Cine<br />{mode}
           </button>
           <IconButton label="Acercar" icon="zoom-in" shortcut={CAMERA_KEYS.acercar} onClick={onZoomIn} />
+          {onFollowTurn && <button type="button" onClick={onFollowTurn} aria-keyshortcuts="G"
+            title="Volver a quien tiene el turno · Tecla G"
+            className="col-span-3 min-h-8 rounded-sm border border-gold/30 bg-night-950/60 text-xs text-gold hover:bg-gold/15">
+            Ir al turno
+          </button>}
           <button type="button" onClick={onFigures} aria-pressed={figures} aria-label="Miniaturas 3D"
             className="col-span-3 min-h-8 rounded-sm border border-gold/30 bg-night-950/60 text-xs text-gold hover:bg-gold/15">
             {figures ? 'Miniaturas 3D' : 'Retratos 2D'}
