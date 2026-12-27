@@ -7,7 +7,7 @@ import { requireAuth } from '../auth.js';
 import { AVATAR_UPLOADS_DIR } from '../config.js';
 import { extensionForMimeType } from '../utils/uploads.js';
 import { generateAvatarImage } from '../services/avatarImageGeneration.js';
-import { notifyCampaignMap, notifyCharacter, notifyCombat, notifyCombatVisual, postSystemMessage } from '../services/liveMap.js';
+import { notifyCampaignLevel, notifyCampaignMap, notifyCharacter, notifyCombat, notifyCombatVisual, postSystemMessage } from '../services/liveMap.js';
 import { resetDeathSaves, startDeathSaves } from '../services/turnEconomy.js';
 import { DEATH_STATES } from '../services/combatLifecycle.js';
 import { computeArmorClass, validateInventory } from '../rules/equipment.js';
@@ -16,12 +16,12 @@ import { lastCast, spellDataForCharacter, spellRoll } from '../services/characte
 import { adjustSlots, castNarration, chooseSlot, rememberCast, slotState, spendSlot } from '../services/spellSlots.js';
 import { combatProficienciesForClass } from '../services/classProficiencies.js';
 import {
-  canLevelUp,
-  grantedLevelFor,
-  levelHistory,
-  levelUpCharacter,
-  levelUpPreview,
+  canLevelUp, grantedLevelFor, levelBlock, levelHistory, levelUpCharacter, levelUpPreview, levelUpState, rollLevelHitPoints, saveLevelDraft,
 } from '../services/leveling.js';
+import {
+  correctionOptions, correctionsFor, previewCorrection, proposeCorrection, resolveCorrection, withdrawCorrection,
+} from '../services/levelCorrections.js';
+import { progressionFor, saveProgressionPlan } from '../services/levelPlans.js';
 import { classLevel } from '../services/classProgression.js';
 import { spellChoiceLimits } from '../rules/spellChoices.js';
 import { healingSpellIndexes } from '../services/healing.js';
@@ -36,6 +36,7 @@ charactersRouter.use(requireAuth);
 
 // Campos JSON del personaje: se guardan como texto y se sirven parseados
 const JSON_FIELDS = [
+  'subclass',
   'abilities',
   'save_proficiencies',
   'skill_proficiencies',
@@ -237,25 +238,118 @@ charactersRouter.put('/:id/espacios', (req, res) => {
   res.json({ resources: spellResources(db.prepare('SELECT * FROM characters WHERE id = ?').get(row.id)) });
 });
 
-// Subir de nivel (Fase D): solo hasta donde el DM haya concedido, y con los
-// PG por el camino que elija el jugador — valor fijo (por defecto en la mesa)
-// o tirada del dado de golpe.
-charactersRouter.post('/:id/subir-nivel', (req, res) => {
+// --- Subida de nivel (épica #21) ------------------------------------------
+// El borrador, el dado y la confirmación son del dueño de la ficha. El DM solo
+// ve si queda pendiente, y decide las correcciones.
+
+const reply = (res, result, status = 400) => (result.error
+  ? res.status(result.stale ? 409 : status).json({ error: result.error }) : res.json(result));
+
+function ownedPj(req, res) {
   const row = getOwned(req, res);
+  if (row && row.kind !== 'pj') {
+    res.status(400).json({ error: 'Las fichas del DM llevan el nivel a mano, no por milestone' });
+    return null;
+  }
+  return row;
+}
+
+charactersRouter.get('/:id/subida', (req, res) => {
+  const row = ownedPj(req, res);
   if (!row) return;
-  const { hpMethod = 'fijo', hpRoll = null, abilityIncreases = null } = req.body ?? {};
-  const result = levelUpCharacter(row.id, { hpMethod, hpRoll, abilityIncreases });
-  if (!result.ok) return res.status(400).json({ error: result.error });
+  const blocked = levelBlock(row);
+  if (blocked) return res.status(400).json({ error: blocked });
+  res.json({ state: levelUpState(row) });
+});
+
+charactersRouter.put('/:id/subida', (req, res) => {
+  const row = ownedPj(req, res);
+  if (row) reply(res, saveLevelDraft(row.id, req.body));
+});
+
+charactersRouter.post('/:id/subida/dado', (req, res) => {
+  const row = ownedPj(req, res);
+  if (row) reply(res, rollLevelHitPoints(row.id, req.body?.toLevel));
+});
+
+charactersRouter.post('/:id/subir-nivel', (req, res) => {
+  const row = ownedPj(req, res);
+  if (!row) return;
+  const result = levelUpCharacter(row.id, { toLevel: req.body?.toLevel });
+  if (!result.ok) return reply(res, result);
 
   const updated = db.prepare('SELECT * FROM characters WHERE id = ?').get(row.id);
-  if (updated.campaign_id) {
-    // La mesa ve el cambio sin recargar: PG nuevos en las barras y nivel
-    // nuevo en el tracker.
-    notifyCampaignMap(updated.campaign_id);
-    notifyCombat(updated.campaign_id);
-    postSystemMessage(updated.campaign_id, `${updated.name} sube a nivel ${updated.level}.`);
-  }
+  // La mesa ve el cambio sin recargar: PG nuevos en las barras, nivel nuevo en
+  // el tracker y un pendiente menos para el DM.
+  announceSheet(updated);
+  postSystemMessage(updated.campaign_id, `${updated.name} sube a nivel ${updated.level}.`);
   res.json({ character: serialize(updated), gained: result.gained, history: levelHistory(row.id) });
+});
+
+function announceSheet(row) {
+  notifyCampaignMap(row.campaign_id);
+  notifyCombat(row.campaign_id);
+  notifyCharacter(row.campaign_id, row.id);
+  notifyCampaignLevel(row.campaign_id, grantedLevelFor(row));
+}
+
+charactersRouter.get('/:id/subidas/:levelup', (req, res) => {
+  const row = ownedPj(req, res);
+  if (!row) return;
+  const options = correctionOptions(row, Number(req.params.levelup));
+  if (!options) return res.status(404).json({ error: 'Esa subida no está en tu historial' });
+  res.json(options);
+});
+
+charactersRouter.get('/:id/correcciones', (req, res) => {
+  const row = ownedPj(req, res);
+  if (row) res.json({ corrections: correctionsFor(row) });
+});
+
+charactersRouter.post('/:id/correcciones', (req, res) => {
+  const row = ownedPj(req, res);
+  if (!row) return;
+  if (req.body?.preview) return reply(res, previewCorrection(row, req.body));
+  const result = proposeCorrection(row, req.body ?? {});
+  if (result.error) return reply(res, result);
+  notifyCampaignLevel(row.campaign_id, grantedLevelFor(row));
+  res.status(201).json({ corrections: correctionsFor(row) });
+});
+
+charactersRouter.delete('/:id/correcciones/:correction', (req, res) => {
+  const row = ownedPj(req, res);
+  if (!row) return;
+  if (!withdrawCorrection(row.id, Number(req.params.correction))) return res.status(409).json({ error: 'Esa corrección ya está resuelta' });
+  notifyCampaignLevel(row.campaign_id, grantedLevelFor(row));
+  res.json({ corrections: correctionsFor(row) });
+});
+
+charactersRouter.post('/:id/correcciones/:correction/resolver', (req, res) => {
+  const row = db.prepare('SELECT * FROM characters WHERE id = ?').get(req.params.id);
+  const correction = row && db.prepare('SELECT id, levelup_id FROM level_corrections WHERE id = ? AND character_id = ?').get(req.params.correction, row.id);
+  if (!correction) return res.status(404).json({ error: 'Corrección no encontrada' });
+  if (db.prepare('SELECT dm_user_id FROM campaigns WHERE id = ?').get(row.campaign_id)?.dm_user_id !== req.user.id) {
+    return res.status(403).json({ error: 'Solo el DM decide las correcciones' });
+  }
+  if (typeof req.body?.approve !== 'boolean') return res.status(400).json({ error: 'Indica si la apruebas' });
+  const result = resolveCorrection(correction.id, { approve: req.body.approve, userId: req.user.id });
+  if (result.error) return res.status(409).json({ error: result.error });
+  announceSheet(row);
+  if (req.body.approve) postSystemMessage(row.campaign_id, `${row.name} corrige una subida de nivel con el visto bueno del DM.`);
+  res.json({ ok: true });
+});
+
+charactersRouter.get('/:id/progresion', (req, res) => {
+  const row = ownedPj(req, res);
+  if (row) res.json(progressionFor(row));
+});
+
+charactersRouter.put('/:id/progresion', (req, res) => {
+  const row = ownedPj(req, res);
+  if (!row) return;
+  const error = saveProgressionPlan(row, req.body ?? {});
+  if (error) return res.status(400).json({ error });
+  res.json(progressionFor(row));
 });
 
 // Subida de una foto propia como icono del personaje. Se envía como binario
@@ -497,19 +591,14 @@ charactersRouter.put('/:id', (req, res) => {
     }
   }
 
-  // Nivel inicial derivado (Fase D): mientras la ficha de un PJ es un
-  // borrador, su nivel es el que fija su campaña. Un personaje ya terminado
-  // NO se recalcula al entrar en otra mesa: llega con el suyo, y solo sube
-  // por milestone.
+  // Todo PJ se crea a nivel 1. Si su mesa empieza más arriba, después sube
+  // nivel a nivel con las mismas decisiones que quien llegó jugando (issue
+  // #71). Un personaje ya terminado llega a otra mesa con el nivel que tenga.
   if (row.kind !== 'boss' && row.status !== 'complete' && 'campaign_id' in plainUpdates) {
-    const campaign = plainUpdates.campaign_id
-      ? db.prepare('SELECT starting_level FROM campaigns WHERE id = ?').get(plainUpdates.campaign_id)
-      : null;
-    const startingLevel = campaign?.starting_level ?? 1;
-    if (startingLevel !== row.level) {
-      plainUpdates.level = startingLevel;
+    if (row.level !== 1) {
+      plainUpdates.level = 1;
       updates.push('level = ?');
-      values.push(startingLevel);
+      values.push(1);
     }
   }
 

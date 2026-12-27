@@ -8,6 +8,14 @@ export function attacksPerAction(classIndex, level) {
   return ['barbarian', 'monk', 'paladin', 'ranger'].includes(classIndex) && level >= 5 ? 2 : 1;
 }
 
+// Rasgos que la ficha o la mesa aplican solas. Los demás los lleva la mesa a mano.
+const AUTOMATIC = [
+  /ability-score-improvement/, /extra-attack/, /^spellcasting-/, /^pact-magic$/, /^mystic-arcanum/, /^rage$/, /^persistent-rage$/,
+  /^second-wind$/, /^action-surge/, /^indomitable-\d/, /^martial-arts$/, /^ki$/, /^bardic-inspiration/, /^font-of-inspiration$/,
+  /^channel-divinity-\d/, /^lay-on-hands$/, /^font-of-magic$/, /^flexible-casting/, /^arcane-recovery$/, /^sorcerous-restoration$/,
+];
+export const featureIsAutomatic = (index) => AUTOMATIC.some((pattern) => pattern.test(index));
+
 /** Bonificador de daño de la Furia. */
 export const rageDamage = (level) => (level >= 16 ? 4 : level >= 9 ? 3 : 2);
 

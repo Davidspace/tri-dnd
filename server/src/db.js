@@ -1628,6 +1628,54 @@ export const migrations = [
   ALTER TABLE chat_messages ADD COLUMN combat_round INTEGER;
   ALTER TABLE chat_messages ADD COLUMN detail TEXT;
   `,
+  // v90 — Subida de nivel por hitos (épica #21). El borrador vive aparte de la
+  // ficha: nada cuenta hasta confirmar. El dado de PG se guarda por personaje
+  // y nivel, así que no se puede volver a tirar. Del histórico no se borra
+  // nada: `effective` lleva lo vigente tras una corrección aprobada.
+  `
+  ALTER TABLE characters ADD COLUMN subclass TEXT;
+  ALTER TABLE character_levelups ADD COLUMN decisions TEXT NOT NULL DEFAULT '{}';
+  ALTER TABLE character_levelups ADD COLUMN changes TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE character_levelups ADD COLUMN effective TEXT;
+  CREATE TABLE level_drafts (
+    character_id INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+    to_level INTEGER NOT NULL,
+    class_index TEXT,
+    choices TEXT NOT NULL DEFAULT '{}',
+    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  CREATE TABLE level_hp_rolls (
+    character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    to_level INTEGER NOT NULL,
+    die INTEGER NOT NULL,
+    roll INTEGER NOT NULL,
+    PRIMARY KEY (character_id, to_level)
+  );
+  CREATE TABLE level_milestones (
+    campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    level INTEGER NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (campaign_id, level)
+  );
+  CREATE TABLE level_corrections (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    character_id INTEGER NOT NULL REFERENCES characters(id) ON DELETE CASCADE,
+    levelup_id INTEGER NOT NULL REFERENCES character_levelups(id) ON DELETE CASCADE,
+    choices TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pendiente',
+    impact TEXT NOT NULL DEFAULT '[]',
+    decided_by INTEGER REFERENCES users(id) ON DELETE SET NULL,
+    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+    decided_at TEXT
+  );
+  CREATE UNIQUE INDEX idx_level_corrections_open ON level_corrections(character_id) WHERE status = 'pendiente';
+  CREATE TABLE level_plans (
+    character_id INTEGER PRIMARY KEY REFERENCES characters(id) ON DELETE CASCADE,
+    data TEXT NOT NULL DEFAULT '{}'
+  );
+  `,
 ];
 
 export function runMigrations() {

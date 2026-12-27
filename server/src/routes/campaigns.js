@@ -28,7 +28,8 @@ import { listCustomRows, serializeCustomEntry } from '../services/customLibrary.
 import { lootMarkerInto } from '../services/loot.js';
 import { peekRollEdge, spendRollGrant } from '../services/rollGrants.js';
 import { SKILLS as CHECK_SKILLS, abilityForCheck } from '../rules/checks.js';
-import { grantCampaignLevel } from '../services/leveling.js';
+import { grantCampaignLevel, levelProgress } from '../services/leveling.js';
+import { pendingCorrections } from '../services/levelCorrections.js';
 import { restCampaign, setCampaignClock } from '../services/rest.js';
 import { movementRoute, pathInView } from '../services/movementRoute.js';
 import { previewOpportunities, queueOpportunityAttacks } from '../services/opportunityAttacks.js';
@@ -641,17 +642,27 @@ campaignsRouter.post('/:id/nivel', (req, res) => {
   }
 
   const { level } = req.body ?? {};
+  const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 160) : '';
   if (level !== undefined && level !== null && !Number.isInteger(level)) {
     return res.status(400).json({ error: 'Nivel no válido' });
   }
-  const result = grantCampaignLevel(row.id, level ?? null);
+  const result = grantCampaignLevel(row.id, level ?? null, reason);
   if (!result.ok) return res.status(400).json({ error: result.error });
 
   if (result.grantedLevel !== result.previousLevel) {
     notifyCampaignLevel(row.id, result.grantedLevel);
-    postSystemMessage(row.id, `El grupo alcanza el nivel ${result.grantedLevel}. Subid vuestras fichas cuando queráis.`);
+    postSystemMessage(row.id, `El grupo alcanza el nivel ${result.grantedLevel}${reason ? `: ${reason}` : ''}. Subid vuestras fichas cuando queráis.`);
   }
   res.json({ grantedLevel: result.grantedLevel });
+});
+
+// Cómo va el grupo con el nivel concedido. Es público en la mesa; las
+// correcciones por decidir solo las ve quien dirige.
+campaignsRouter.get('/:id/nivel', (req, res) => {
+  const row = db.prepare('SELECT * FROM campaigns WHERE id = ?').get(req.params.id);
+  if (!row) return res.status(404).json({ error: 'Campaña no encontrada' });
+  if (!getMembership(row.id, req.user.id)) return res.status(403).json({ error: 'No perteneces a esta campaña' });
+  res.json({ ...levelProgress(row.id), corrections: row.dm_user_id === req.user.id ? pendingCorrections(row.id) : [] });
 });
 
 // Reintentar una aventura sin DM, tras la derrota o por querer empezar de cero

@@ -120,16 +120,14 @@ test('el nivel lo concede el DM y lo completa el jugador', { timeout: 30000 }, a
     assert.equal(fichaAntes.body.leveling.preview.hpFixed, 8, 'd10 → 6 + 2 de CON');
 
     // 3. Un guerrero gana PG coherentes con su dado de golpe y su CON.
-    const subida = await apiFetch(server.baseUrl, jugadora, 'POST', `/api/characters/${guerreroId}/subir-nivel`, {
-      hpMethod: 'fijo',
-    });
+    const subida = await apiFetch(server.baseUrl, jugadora, 'POST', `/api/characters/${guerreroId}/subir-nivel`, { toLevel: 2 });
     assert.equal(subida.status, 200, JSON.stringify(subida.body));
     assert.equal(subida.body.character.level, 2);
     assert.equal(subida.body.character.hp_max, 20, '12 + 8');
     assert.equal(subida.body.gained.hpGained, 8);
     assert.deepEqual(subida.body.history[0].toLevel, 2, 'la subida queda en el histórico');
 
-    const otraVez = await apiFetch(server.baseUrl, jugadora, 'POST', `/api/characters/${guerreroId}/subir-nivel`, {});
+    const otraVez = await apiFetch(server.baseUrl, jugadora, 'POST', `/api/characters/${guerreroId}/subir-nivel`, { toLevel: 3 });
     assert.equal(otraVez.status, 400, 'no se encadenan dos subidas con un solo nivel concedido');
 
     // 4. Un mago que sube a nivel 2 gana el espacio de conjuro que le toca.
@@ -141,26 +139,10 @@ test('el nivel lo concede el DM y lo completa el jugador', { timeout: 30000 }, a
       hpMax: 8,
       con: 12,
     });
-    const subidaMago = await apiFetch(server.baseUrl, jugadora, 'POST', `/api/characters/${magoId}/subir-nivel`, {
-      hpMethod: 'tirada',
-      hpRoll: 5,
-    });
+    const subidaMago = await apiFetch(server.baseUrl, jugadora, 'POST', `/api/characters/${magoId}/subir-nivel`, { toLevel: 2 });
     assert.equal(subidaMago.status, 200, JSON.stringify(subidaMago.body));
-    assert.equal(subidaMago.body.character.hp_max, 14, '8 + (5 de tirada + 1 de CON)');
+    assert.equal(subidaMago.body.character.hp_max, 13, '8 + (4 fijos + 1 de CON)');
     assert.deepEqual(subidaMago.body.character.spells.slots, { 1: 3 }, 'mago 2 → 3 espacios de nivel 1');
-
-    const tiradaImposible = await apiFetch(server.baseUrl, jugadora, 'POST', `/api/characters/${magoId}/subir-nivel`, {
-      hpMethod: 'tirada',
-      hpRoll: 20,
-    });
-    assert.equal(tiradaImposible.status, 400, 'un d6 no saca 20');
-
-    // La mejora de característica se anota como su propia fuente: la ficha
-    // desglosa «base + raza + mejora» y ese desglose tiene que cuadrar.
-    const conMejora = await apiFetch(server.baseUrl, jugadora, 'POST', `/api/characters/${guerreroId}/subir-nivel`, {
-      abilityIncreases: { str: 1 },
-    });
-    assert.equal(conMejora.status, 400, 'el nivel 2 del guerrero no concede mejora');
 
     // 5. La ficha del DM conserva el nivel editable a mano.
     const jefe = await apiFetch(server.baseUrl, dm, 'POST', '/api/characters', { name: 'Archilich', kind: 'boss' });
@@ -175,7 +157,7 @@ test('el nivel lo concede el DM y lo completa el jugador', { timeout: 30000 }, a
   }
 });
 
-test('el nivel inicial de la campaña fija el del personaje en creación', { timeout: 30000 }, async () => {
+test('un personaje nuevo se crea a nivel 1 aunque su mesa empiece más arriba', { timeout: 30000 }, async () => {
   const server = await startTestServer();
   try {
     const cookie = await registerUser(server.baseUrl, { username: 'veterana', displayName: 'Veterana' });
@@ -197,7 +179,7 @@ test('el nivel inicial de la campaña fija el del personaje en creación', { tim
       campaign_id: campaignId,
     });
     assert.equal(vinculado.status, 200, JSON.stringify(vinculado.body));
-    assert.equal(vinculado.body.character.level, 5, 'el borrador toma el nivel inicial de la mesa');
+    assert.equal(vinculado.body.character.level, 1, 'los niveles hasta el 5 los completa después, uno a uno');
 
     // Una ficha ya terminada no se recalcula al cambiar de mesa.
     await apiFetch(server.baseUrl, cookie, 'PUT', `/api/characters/${id}`, {
@@ -205,6 +187,9 @@ test('el nivel inicial de la campaña fija el del personaje en creación', { tim
       race_index: 'human',
       status: 'complete',
     });
+    const lista = await apiFetch(server.baseUrl, cookie, 'GET', `/api/characters/${id}`);
+    assert.equal(lista.body.leveling.preview.toLevel, 2);
+    assert.equal(lista.body.leveling.grantedLevel, 5);
     const otra = await apiFetch(server.baseUrl, cookie, 'POST', '/api/campaigns', {
       campaignType: 'campana',
       name: 'Mesa de nivel 1',
@@ -212,7 +197,7 @@ test('el nivel inicial de la campaña fija el del personaje en creación', { tim
     const movido = await apiFetch(server.baseUrl, cookie, 'PUT', `/api/characters/${id}`, {
       campaign_id: otra.body.campaign.id,
     });
-    assert.equal(movido.body.character.level, 5, 'entra con el suyo, no baja al nivel inicial de la mesa nueva');
+    assert.equal(movido.body.character.level, 1, 'entra con el suyo');
   } finally {
     await server.stop();
   }
