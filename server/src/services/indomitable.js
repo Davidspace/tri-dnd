@@ -5,8 +5,11 @@ import { resourceLeft, spendResource } from './classResources.js';
 import { notifyCharacter, postSystemMessage } from './liveMap.js';
 import { pendingRolls } from './pendingRolls.js';
 
-/** La nueva tirada, o null si no le quedan usos o prefiere guardarlo. */
-export async function offerIndomitable({ campaignId, character, etiqueta, caracteristica = null, tirar, alTirar = null, evaluar = null }) {
+/**
+ * `recuperar`: cómo aplicar el fallo si el servidor se reinicia mientras decide.
+ * La nueva tirada, o null si no le quedan usos o prefiere guardarlo.
+ */
+export async function offerIndomitable({ campaignId, character, etiqueta, caracteristica = null, tirar, alTirar = null, evaluar = null, recuperar = null }) {
   if (!character || !resourceLeft(character.id, 'indomable')) return null;
   const { roll } = await pendingRolls.solicitar({
     campaignId,
@@ -26,6 +29,7 @@ export async function offerIndomitable({ campaignId, character, etiqueta, caract
     },
     alTirar,
     evaluar,
+    recuperar,
   });
   return roll ?? null;
 }

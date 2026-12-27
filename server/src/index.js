@@ -94,8 +94,9 @@ if (fs.existsSync(CLIENT_DIST)) {
 const server = http.createServer(app);
 
 export const io = new SocketServer(server);
-setupSockets(io);
+const { recoverPendingWork } = setupSockets(io);
 bindIo(io);
+recoverPendingWork();
 
 server.listen(PORT, () => {
   const srdCount = db.prepare('SELECT COUNT(*) AS n FROM srd_entries').get().n;

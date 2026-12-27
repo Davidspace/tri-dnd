@@ -50,8 +50,8 @@ async function waitForHealth(baseUrl, child, logs) {
 // proceso y borra los datos. Envuelve todo el cuerpo del test en try/finally
 // llamando a `stop()`. `azar` fija todas las tiradas del servidor (0 a 1), para
 // que un 20 natural no cambie el resultado de la prueba.
-export async function startTestServer({ azar = null } = {}) {
-  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tridnd-it-'));
+export async function startTestServer({ azar = null, dataDir: existing = null } = {}) {
+  const dataDir = existing ?? await fs.mkdtemp(path.join(os.tmpdir(), 'tridnd-it-'));
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const logs = [];
@@ -75,7 +75,8 @@ export async function startTestServer({ azar = null } = {}) {
   const health = await waitForHealth(baseUrl, child, logs);
   const sockets = new Set();
 
-  async function stop() {
+  // `keepData` deja la carpeta para arrancar otra vez sobre ella: un reinicio.
+  async function stop({ keepData = false } = {}) {
     for (const socket of sockets) socket.close();
     sockets.clear();
     if (child.exitCode == null) {
@@ -85,7 +86,7 @@ export async function startTestServer({ azar = null } = {}) {
         new Promise((_, reject) => setTimeout(() => reject(new Error('El servidor de prueba no terminó')), 5000)),
       ]);
     }
-    await fs.rm(dataDir, { recursive: true, force: true });
+    if (!keepData) await fs.rm(dataDir, { recursive: true, force: true });
   }
 
   return { baseUrl, port, dataDir, logs, health, sockets, stop };

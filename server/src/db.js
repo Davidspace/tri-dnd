@@ -1595,6 +1595,16 @@ export const migrations = [
     mode TEXT NOT NULL CHECK (mode IN ('adv', 'dis'))
   );
   `,
+  // v87 — Lo que estaba a medias al reiniciarse el servidor (issue #154).
+  `
+  CREATE TABLE pending_work (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    campaign_id INTEGER NOT NULL REFERENCES campaigns(id) ON DELETE CASCADE,
+    kind TEXT NOT NULL,
+    data TEXT NOT NULL DEFAULT '{}',
+    created_at TEXT NOT NULL DEFAULT (datetime('now'))
+  );
+  `,
 ];
 
 export function runMigrations() {

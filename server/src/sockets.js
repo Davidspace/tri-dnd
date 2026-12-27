@@ -18,7 +18,7 @@ import {
 import { primordial, primordialMonster, strikePart, anatomyView } from './services/primordial.js';
 import { spellCondition } from './services/spellConditions.js';
 import { jsonValue, spellDataForCharacter, spellProfile, spellRoll, withCastingModifier } from './services/characterSpells.js';
-import { castNarration, chooseSlot, rememberCast, spendSlot } from './services/spellSlots.js';
+import { castNarration, chooseSlot, refundSlot, rememberCast, spendSlot } from './services/spellSlots.js';
 import jwt from 'jsonwebtoken';
 import { parseCookie } from 'cookie';
 import { db } from './db.js';
@@ -58,6 +58,7 @@ import { attackNameEs } from './rules/attackNames.js';
 import { isBoardHealing } from './rules/healing.js';
 import { resourceLeft } from './services/classResources.js';
 import { feedRage, rageResistances } from './services/rage.js';
+import { closeWork, listWork, openWork, takeWork, updateWork } from './services/pendingWork.js';
 import { offerIndomitable } from './services/indomitable.js';
 import { rollGrantFor, rollGrants, setRollGrant, spendRollGrant, takeRollEdge } from './services/rollGrants.js';
 import { endRage, rollInspiration, useClassResource } from './services/useClassResource.js';
@@ -135,8 +136,8 @@ import {
   groupCheckSucceeds,
   skillCheckBonus,
 } from './rules/checks.js';
-import { resolveFluidMovement, resolveFluidTurnEnd } from './services/fluidEffects.js';
-import { resolveHazardMovement, resolveHazardTurnStart } from './services/hazardZones.js';
+import { recoverFluid, resolveFluidMovement, resolveFluidTurnEnd } from './services/fluidEffects.js';
+import { recoverZone, resolveHazardMovement, resolveHazardTurnStart } from './services/hazardZones.js';
 import { bossActionsFor, syncBossResources, useBossAction } from './services/bossActions.js';
 import { discoverCreatures } from './services/bestiary.js';
 import {
@@ -1338,7 +1339,14 @@ export function setupSockets(io) {
   // Entre el d20 y el daño solo queda abierto el último impacto de cada
   // atacante. El id del mensaje distingue dos golpes del mismo multiataque.
   // El servidor decide el crítico y consume el impacto antes de publicar daño.
-  const pendingDamage = new Map();
+  // Se guarda en la base: un reinicio entre el impacto y su daño no lo pierde
+  // ni permite cobrarlo dos veces.
+  const pendingDamage = new Map(listWork('impacto').map(({ id, campaignId, key, ...hit }) => [key, { ...hit, workId: id }]));
+  function forgetHit(key) {
+    const hit = pendingDamage.get(key);
+    if (hit) closeWork(hit.workId);
+    pendingDamage.delete(key);
+  }
   function damageKey(campaignId, actor) {
     return `${Number(campaignId)}:${actor}`;
   }
@@ -1348,19 +1356,18 @@ export function setupSockets(io) {
   }
   function resetDamage(campaignId) {
     for (const key of pendingDamage.keys()) {
-      if (key.startsWith(`${Number(campaignId)}:`)) pendingDamage.delete(key);
+      if (key.startsWith(`${Number(campaignId)}:`)) forgetHit(key);
     }
   }
   function rememberHit(campaignId, actor, userId, target, action, attackId, hit, crit) {
     const key = damageKey(campaignId, actor);
-    if (!hit) {
-      pendingDamage.delete(key);
-      return null;
-    }
-    pendingDamage.set(key, {
+    forgetHit(key);
+    if (!hit) return null;
+    const impact = {
       userId, attackId, action, crit, part: target.part ?? null, kind: target.kind, targetId: Number(target.id),
       turn: damageTurn(campaignId),
-    });
+    };
+    pendingDamage.set(key, { ...impact, workId: openWork(campaignId, 'impacto', { key, ...impact }) });
     return attackId;
   }
   function consumeHit(campaignId, actor, userId, target, action, attackId) {
@@ -1368,7 +1375,7 @@ export function setupSockets(io) {
     const hit = pendingDamage.get(key);
     if (!hit || hit.userId !== userId || hit.attackId !== attackId || hit.action !== action ||
         hit.part !== (target.part ?? null) || hit.kind !== target.kind || hit.targetId !== Number(target.id) || hit.turn !== damageTurn(campaignId)) return null;
-    pendingDamage.delete(key);
+    forgetHit(key);
     return hit;
   }
   // Un enemigo oculto o en una sala sin descubrir ni reacciona ni provoca.
@@ -1580,7 +1587,7 @@ export function setupSockets(io) {
 
   // Salvaciones de todo un grupo contra el mismo efecto. Cada PJ tira la suya;
   // el resto las tira el servidor. Las de FUE y DES fallan solas sin poder moverse.
-  function groupSaves(campaignId, targets, { ability, dc, name, source, magical = false }) {
+  function groupSaves(campaignId, targets, { ability, dc, name, source, magical = false, hidden: hiddenSource = false }) {
     return Promise.all(targets.map(async (target) => {
       const isPj = target.kind === 'personaje';
       const combatant = target.combatant ?? (isPj
@@ -1605,7 +1612,7 @@ export function setupSockets(io) {
       };
       if (isPj && !helpless) {
         await requestCharacterRoll({ campaignId, character: target.character, tipo: 'salvacion', etiqueta: label,
-          caracteristica: ability, origen: `${name} de ${source}`, build, publish });
+          caracteristica: ability, origen: `${name} de ${source}`, build, publish, recuperar: () => ({ tipo: 'efecto', name, source, hidden: hiddenSource }) });
       } else publish(build());
       return outcome;
     }));
@@ -1756,7 +1763,7 @@ export function setupSockets(io) {
         from: from.x === creature.x && from.y === creature.y ? token : from,
       })).filter((target) => !target.error);
     trackEffect(campaignId, async () => {
-      const outcomes = await groupSaves(campaignId, targets, { ability: spec.ability, dc: maneuverDc, name: spec.name, source: row.name });
+      const outcomes = await groupSaves(campaignId, targets, { ability: spec.ability, dc: maneuverDc, name: spec.name, source: row.name, hidden });
       if (!combatIsActive(campaignId)) return;
       hurtGroup(campaignId, outcomes, { dice: spec.dice, type: spec.type, name: spec.name, source: row.name, hidden }, (fresh, target, secret) => {
         if (spec.push) shove(campaignId, mapId, fresh, target.from, spec.push, secret);
@@ -1923,7 +1930,7 @@ export function setupSockets(io) {
     if (!hidden) notifyCombatVisual(campaignId, { type: 'legendary', mapTokenId: id, text: 'Se estrella', strong: true });
     if (!targets.length) return undefined;
     return trackEffect(campaignId, async () => {
-      const outcomes = await groupSaves(campaignId, targets, { ability: 'dex', dc: maneuverDc, name: 'Caída del dragón', source: combatant.name });
+      const outcomes = await groupSaves(campaignId, targets, { ability: 'dex', dc: maneuverDc, name: 'Caída del dragón', source: combatant.name, hidden });
       hurtGroup(campaignId, outcomes, { dice: '4d6', type: 'bludgeoning', name: 'Caída del dragón', source: combatant.name, hidden },
         (fresh) => knockProne(campaignId, fresh));
     });
@@ -1965,7 +1972,7 @@ export function setupSockets(io) {
     postSystemMessage(campaignId, `${row.name} descarga su gran aliento${targets.length ? '' : ' sin alcanzar a nadie'}.`, { hidden: !inSight });
 
     const outcomes = await groupSaves(campaignId, targets, {
-      ability: greatBreath.ability, dc: greatBreath.dc, name: greatBreath.name, source: row.name,
+      ability: greatBreath.ability, dc: greatBreath.dc, name: greatBreath.name, source: row.name, hidden: !inSight,
     });
     // Mientras se tiraba, el DM ha podido cerrar el encuentro.
     if (!combatIsActive(campaignId)) return;
@@ -2126,6 +2133,8 @@ export function setupSockets(io) {
   });
 
   pendingRolls.configurar({
+    guardar: ({ campaignId, nombre, etiqueta, tipo }, recuperar) => openWork(campaignId, 'tirada', { nombre, etiqueta, tirada: tipo, recuperar }),
+    borrar: closeWork,
     creada: (pending) =>
       emitToUsers(pending.campaignId, [pending.ownerUserId, campaignDmId(pending.campaignId)], 'tirada:pendiente', pending),
     // El jugador sabe que su tirada salió; el DM además ve el total y si superó
@@ -2150,8 +2159,9 @@ export function setupSockets(io) {
   // Pide la tirada al dueño del PJ si lo tiene (y tira al instante si no):
   // devuelve la promesa del servicio. `publicar` recibe la tirada ya hecha.
   // En una salvación, `publish` devuelve si se supera: si falla, quien tenga
-  // Indomable puede repetirla antes de que el efecto se resuelva.
-  async function requestCharacterRoll({ campaignId, character, tipo, etiqueta, build, publish, evaluar = null, cd = null, revelarCd = false, origen = null, grupoId = null, caracteristica = null, habilidad = null }) {
+  // Indomable puede repetirla antes de que el efecto se resuelva. `recuperar`
+  // dice cómo acabar si el servidor se reinicia; recibe la tirada fallida, si la hay.
+  async function requestCharacterRoll({ campaignId, character, tipo, etiqueta, build, publish, evaluar = null, cd = null, revelarCd = false, origen = null, grupoId = null, caracteristica = null, habilidad = null, recuperar = () => null }) {
     let saved = null;
     const ownerUserId = character?.kind === 'pj' ? character.user_id ?? null : null;
     const first = await pendingRolls.solicitar({
@@ -2168,12 +2178,13 @@ export function setupSockets(io) {
       revelarCd,
       origen,
       grupoId,
+      recuperar: recuperar(null),
       tirar: build,
       alTirar: (roll, meta) => { saved = publish(roll, meta) ?? null; },
       evaluar,
     });
     if (!['salvacion', 'concentracion'].includes(tipo) || saved !== false || first.cancelada) return first;
-    const roll = await offerIndomitable({ campaignId, character, etiqueta, caracteristica, tirar: build, alTirar: publish, evaluar });
+    const roll = await offerIndomitable({ campaignId, character, etiqueta, caracteristica, tirar: build, alTirar: publish, evaluar, recuperar: recuperar(first.roll) });
     return roll ? { ...first, roll } : first;
   }
 
@@ -2234,6 +2245,7 @@ export function setupSockets(io) {
       cd: dc,
       revelarCd: true,
       origen: 'Has recibido daño mientras concentras',
+      recuperar: (roll) => ({ tipo: 'concentracion', combatantId: combatant.id, dc, roll }),
       build: () => {
         const row = db.prepare('SELECT * FROM combatants WHERE id = ?').get(combatant.id) ?? combatant;
         return buildConcentrationRoll(row, character);
@@ -2281,6 +2293,7 @@ export function setupSockets(io) {
           etiqueta: 'Iniciativa',
           caracteristica: 'dex',
           origen: '¡Comienza el combate!',
+          recuperar: () => ({ tipo: 'iniciativa', combatantId: combatant.id }),
           build: () => {
             detail = rollInitiativeDetailed(combatant);
             return initiativeRollBody(combatant.name, detail);
@@ -2324,6 +2337,74 @@ export function setupSockets(io) {
 
   // Los PJ con dueño tiran su iniciativa en el ritual; los demás, el servidor.
   const deferPjInitiative = (combatant) => combatant.kind === 'pj' && Boolean(combatant.character_id);
+
+  // Al arrancar: lo que un reinicio dejó a medias se termina con lo ya tirado o
+  // se cancela, y se cuenta en el chat cómo seguir. Nada se repite: cada
+  // apunte se borra antes de atenderlo.
+  function recoverPendingWork() {
+    const rolls = takeWork('tirada');
+    const casts = takeWork('conjuro');
+    const say = (campaignId, body, hidden = false) => postSystemMessage(campaignId, `El servidor se ha reiniciado. ${body}`, { hidden });
+    const attempt = (work) => {
+      try {
+        work();
+      } catch (error) {
+        console.error('[reinicio] no se pudo recuperar algo pendiente:', error);
+      }
+    };
+    for (const { campaignId, name, characterId, caster, slot, rolled, combatantId, cost } of casts) attempt(() => {
+      if (rolled) return say(campaignId, `${name}, de ${caster}, quedó a medias y no hizo efecto. Ya había salvaciones tiradas: el DM decide cómo acaba.`);
+      refundSlot(characterId, slot);
+      if (combatantId) db.prepare(`UPDATE combatants SET ${cost} = ${cost === 'reaction_used_round' ? 'NULL' : '0'} WHERE id = ?`).run(combatantId);
+      say(campaignId, `${name}, de ${caster}, no llegó a resolverse. Recupera lo que había gastado y puede lanzarlo otra vez.`);
+    });
+    const told = new Set();
+    const asked = new Map();
+    const starting = new Map();
+    for (const { campaignId, nombre, etiqueta, recuperar } of rolls) attempt(() => {
+      const row = recuperar?.combatantId ? db.prepare('SELECT * FROM combatants WHERE id = ?').get(recuperar.combatantId) : null;
+      if (recuperar?.tipo === 'zona' || recuperar?.tipo === 'fluido') {
+        const done = recuperar.tipo === 'zona' ? recoverZone(campaignId, recuperar) : recoverFluid(campaignId, recuperar);
+        if (done) say(campaignId, `La salvación pendiente de ${nombre} ya está resuelta.`);
+      } else if (recuperar?.tipo === 'concentracion') {
+        if (!row?.concentration_spell) return;
+        const character = row.character_id ? db.prepare('SELECT * FROM characters WHERE id = ?').get(row.character_id) : null;
+        const roll = recuperar.roll ?? buildConcentrationRoll(row, character);
+        const outcome = recuperar.roll ? { held: false } : postConcentrationRoll(campaignId, row, roll, recuperar.dc, character?.user_id ?? null);
+        settleConcentration(campaignId, row, roll, outcome, recuperar.dc);
+      } else if (recuperar?.tipo === 'muerte') {
+        if (row?.death_state !== DEATH_STATES.DYING) return;
+        const { outcome, failures } = recordDeathSave(campaignId, row.id, recuperar.die);
+        say(campaignId, `Cuenta la salvación de muerte que ${row.name} ya había fallado: ${outcome === 'muere' ? 'muere' : `lleva ${failures} de 3 fallos`}.`);
+      } else if (recuperar?.tipo === 'iniciativa') {
+        if (row) starting.set(campaignId, [...(starting.get(campaignId) ?? []), row]);
+      } else if (recuperar?.tipo === 'efecto') {
+        const key = `${campaignId}:${recuperar.name}`;
+        if (!told.has(key)) say(campaignId, `«${recuperar.name}», de ${recuperar.source}, se interrumpió y no ha hecho daño. El DM decide cómo sigue.`, recuperar.hidden);
+        told.add(key);
+      } else if (recuperar?.tipo === 'pedida' && !recuperar.hecha) {
+        const key = `${campaignId}:${etiqueta}`;
+        asked.set(key, { campaignId, etiqueta, names: [...(asked.get(key)?.names ?? []), nombre] });
+      }
+    });
+    for (const { campaignId, etiqueta, names } of asked.values()) say(campaignId, `Quedó sin tirar ${etiqueta} (${names.join(', ')}). El DM puede pedirla de nuevo.`);
+    for (const [campaignId, rows] of starting) attempt(() => {
+      if (!combatIsActive(campaignId)) return;
+      for (const row of rows) {
+        const detail = rollInitiativeDetailed(row);
+        storeRolledInitiative(row.id, detail);
+        postRollMessage(campaignId, initiativeRollBody(row.name, detail));
+      }
+      ensureTurnStarted(campaignId);
+      say(campaignId, 'Las iniciativas que faltaban se han tirado solas y el combate empieza.');
+    });
+    for (const { key, campaignId, turn } of listWork('impacto')) attempt(() => {
+      if (turn !== damageTurn(campaignId)) return forgetHit(key);
+      const [, kind, id] = key.split(':');
+      const name = db.prepare(kind === 'pj' ? 'SELECT name FROM characters WHERE id = ?' : 'SELECT name FROM map_tokens WHERE id = ?').get(id)?.name;
+      say(campaignId, `El golpe de ${name} sigue valiendo: falta tirar su daño. Si se ha cerrado la ventana, aplícalo a mano sin volver a atacar.`, kind !== 'pj');
+    });
+  }
 
   // --- El DM como narrador (Fase 4d) ------------------------------------
 
@@ -3964,6 +4045,7 @@ export function setupSockets(io) {
         offerIndomitable({
           campaignId, character, etiqueta: `Concentración en ${row.concentration_spell}`, caracteristica: 'con',
           tirar: () => buildConcentrationRoll(row, character),
+          recuperar: { tipo: 'concentracion', combatantId: row.id, dc: targetDc, roll },
         }).then((again) => settleConcentration(
           campaignId, row, again ?? roll, again ? postConcentrationRoll(campaignId, row, again, targetDc, user.id) : outcome, targetDc
         ));
@@ -4091,6 +4173,7 @@ export function setupSockets(io) {
       offerIndomitable({
         campaignId, character, etiqueta: 'Salvación de muerte',
         tirar: () => buildServerD20Roll({ label: 'Salvación de muerte', actorName: row.name }),
+        recuperar: { tipo: 'muerte', combatantId: row.id, die },
       }).then((again) => {
         // Pudieron curarlo o rematarlo mientras decidía.
         const now = db.prepare('SELECT death_state FROM combatants WHERE id = ?').get(row.id);
@@ -4529,7 +4612,7 @@ export function setupSockets(io) {
         let impact = null;
 
         if (attackType && targetForAttack) {
-          pendingDamage.delete(damageKey(campaignId, `pj:${character.id}`));
+          forgetHit(damageKey(campaignId, `pj:${character.id}`));
           const attackRoll = buildServerD20Roll({
             bonus: profile.attackBonus,
             advantage: attackEffects.advantage,
@@ -4566,6 +4649,20 @@ export function setupSockets(io) {
           };
         } else {
           const pendingSaves = [];
+          // Hasta aquí solo se ha pagado: si el servidor se reinicia mientras se
+          // espera a los demás, al volver se sabe qué devolver.
+          const cast = {
+            name: data.name, characterId: character.id, caster: character.name, slot: requestedSlot, rolled: false,
+            combatantId: combatActive ? attackerCombatant?.id ?? null : null,
+            cost: /bonus action|acción adicional|accion adicional/i.test(data.casting_time ?? '') ? 'bonus_used'
+              : /reaction|reacción|reaccion/i.test(data.casting_time ?? '') ? 'reaction_used_round' : 'action_used',
+          };
+          const work = data.dc?.dc_type ? openWork(campaignId, 'conjuro', cast) : null;
+          const markRolled = () => {
+            if (cast.rolled) return;
+            cast.rolled = true;
+            if (work) updateWork(work, cast);
+          };
           for (const resolved of targets) {
             const saveAbility = data.dc?.dc_type?.index ?? null;
             if (!saveAbility) {
@@ -4603,6 +4700,7 @@ export function setupSockets(io) {
             const saveAuthor = resolved.kind === 'personaje' ? resolved.character.user_id ?? user.id : user.id;
             const publishSave = (saveRoll) => {
               entry.saved = !automaticFailure && saveRoll.total >= profile.saveDc;
+              markRolled();
               const sharedSave = rollWithOutcome(
                 { ...saveRoll, kind: 'save', crit: false, fumble: false },
                 saveOutcome({ saved: entry.saved, dc: profile.saveDc, targetName: resolved.name })
@@ -4625,6 +4723,7 @@ export function setupSockets(io) {
                   etiqueta: saveLabel,
                   caracteristica: saveAbility,
                   origen: `${data.name} de ${character.name}`,
+                  recuperar: () => ({ tipo: 'conjuro' }),
                   build: buildSave,
                   publish: publishSave,
                 })
@@ -4634,6 +4733,7 @@ export function setupSockets(io) {
             }
           }
           if (pendingSaves.length) await Promise.all(pendingSaves);
+          if (work) closeWork(work);
         }
 
         // Va detrás del d20 o de las salvaciones y ANTES de la tirada de
@@ -5250,6 +5350,7 @@ export function setupSockets(io) {
           revelarCd,
           origen: grupal ? 'Tirada de grupo que pide el DM' : 'El DM pide una tirada',
           grupoId,
+          recuperar: (roll) => ({ tipo: 'pedida', hecha: Boolean(roll) }),
           build: () => {
             const bonus =
               tipo === 'salvacion'
@@ -5326,4 +5427,6 @@ export function setupSockets(io) {
       }
     });
   });
+
+  return { recoverPendingWork };
 }

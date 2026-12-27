@@ -192,6 +192,7 @@ function resolveZone(campaignId, target, zone, triggerText) {
       caracteristica: zone.save_ability,
       cd: zone.save_dc,
       origen: `¡Trampa! ${zone.name}`,
+      recuperar: { tipo: 'zona', characterId: target.character.id, zoneId: zone.id, triggerText },
       tirar: () => buildZoneSave(refreshTarget(campaignId, target) ?? target, zone),
       alTirar: (roll) => {
         const finish = (last, shown = false) => {
@@ -210,6 +211,7 @@ function resolveZone(campaignId, target, zone, triggerText) {
           campaignId, character: target.character, caracteristica: zone.save_ability,
           etiqueta: `Salvación de ${ABILITY_LABELS[zone.save_ability]} contra ${zone.name}`,
           tirar: () => buildZoneSave(refreshTarget(campaignId, target) ?? target, zone),
+          recuperar: { tipo: 'zona', characterId: target.character.id, zoneId: zone.id, triggerText, roll },
         }).then((again) => finish(again ?? roll, !again))
           .catch((error) => console.error('[peligros] no se pudo aplicar una trampa:', error));
       },
@@ -218,6 +220,15 @@ function resolveZone(campaignId, target, zone, triggerText) {
   }
 
   return finishZone(campaignId, target, zone, triggerText, zone.save_ability ? buildZoneSave(target, zone) : null);
+}
+
+/** Tras un reinicio: termina la trampa con la tirada fallida que ya había, o tirando ahora. */
+export function recoverZone(campaignId, { characterId, zoneId, triggerText, roll = null }) {
+  const zone = db.prepare('SELECT * FROM combat_zones WHERE id = ?').get(zoneId);
+  const target = zone && refreshTarget(campaignId, { kind: 'personaje', character: { id: characterId } });
+  if (!target || isTargetDown(target)) return false;
+  finishZone(campaignId, target, zone, triggerText, roll ?? buildZoneSave(target, zone), Boolean(roll));
+  return true;
 }
 
 const zoneSaved = (roll, zone) => !roll.fumble && (roll.crit || roll.total >= zone.save_dc);

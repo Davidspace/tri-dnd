@@ -98,6 +98,13 @@ export function adjustSlots(character, level, used) {
   return { ...slot, used, before: slot.used };
 }
 
+/** Devuelve un espacio de un lanzamiento que no llegó a resolverse. */
+export function refundSlot(characterId, level) {
+  const character = db.prepare('SELECT * FROM characters WHERE id = ?').get(characterId);
+  const slot = character && level > 0 ? slotAt(character, level) : null;
+  if (slot?.used) writeUsed(character, slot, slot.used - 1);
+}
+
 /** Crea un espacio con puntos de hechicería: llena uno gastado o añade otro. */
 export function createSlot(character, level) {
   const slot = slotAt(character, level);

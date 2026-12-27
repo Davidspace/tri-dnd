@@ -319,6 +319,7 @@ function resolveTypes(campaignId, target, effects, types, trigger) {
   (async () => {
     const saves = {};
     const shown = new Set();
+    const recuperar = () => ({ tipo: 'fluido', characterId: target.character.id, types, trigger, saves: { ...saves }, shown: [...shown] });
     for (const type of savingTypes) {
       const effect = effects[type];
       const { roll, cancelada } = await pendingRolls.solicitar({
@@ -332,6 +333,7 @@ function resolveTypes(campaignId, target, effects, types, trigger) {
         cd: effect.saveDc,
         origen: `${FLUID_LABELS[type][0].toUpperCase()}${FLUID_LABELS[type].slice(1)}`,
         tirar: () => buildFluidSave(target, type, effect),
+        recuperar: recuperar(),
       });
       if (cancelada) return;
       saves[type] = roll;
@@ -342,6 +344,7 @@ function resolveTypes(campaignId, target, effects, types, trigger) {
         campaignId, character: target.character, caracteristica: effect.saveAbility,
         etiqueta: `Salvación de ${ABILITY_LABELS[effect.saveAbility]} contra ${FLUID_LABELS[type]}`,
         tirar: () => buildFluidSave(target, type, effect),
+        recuperar: { ...recuperar(), shown: [...shown, type] },
       });
       if (again) saves[type] = again;
       else shown.add(type);
@@ -357,6 +360,16 @@ function resolveTypes(campaignId, target, effects, types, trigger) {
     if (result.changed) notifyCombat(campaignId);
   })().catch((error) => console.error('[fluidos] no se pudo aplicar un efecto diferido:', error));
   return { changed, outcomes: [], pending: true };
+}
+
+/** Tras un reinicio: aplica el fluido con lo ya tirado y tira ahora lo que falte. */
+export function recoverFluid(campaignId, { characterId, types, trigger, saves, shown }) {
+  const mapId = getActiveMapId(campaignId);
+  const target = mapId ? resolveEnvironmentalTarget(campaignId, mapId, 'personaje', characterId) : null;
+  if (!target || isFluidTargetDown(target)) return false;
+  applyTypes(campaignId, target, normalizeFluidEffects(db.prepare('SELECT fluid_effects FROM maps WHERE id = ?').get(mapId).fluid_effects),
+    types, trigger, saves, new Set(shown));
+  return true;
 }
 
 const fluidSaved = (roll, effect) => !roll.fumble && (roll.crit || roll.total >= effect.saveDc);

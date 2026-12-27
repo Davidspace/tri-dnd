@@ -10,8 +10,8 @@
 // Este módulo no sabe de sockets ni de SQLite. Quien pide una tirada le pasa
 // cómo construirla (`tirar`) y qué hacer con ella al salir (`alTirar`); los
 // avisos a la mesa los engancha sockets.js con `configurar`. Las pendientes
-// viven en memoria: si el servidor se reinicia, la acción en vuelo se pierde
-// con él (ver el informe de la fase).
+// viven en memoria. `recuperar` describe con datos cómo acabarlas si el
+// servidor se reinicia; `guardar` y `borrar` lo dejan por escrito.
 
 export const PLAZO_TIRADA_MS = 8000;
 
@@ -22,13 +22,16 @@ export function createPendingRolls({
   setTimer = setTimeout,
   clearTimer = clearTimeout,
   now = Date.now,
+  primerId = 1,
 } = {}) {
   const pendientes = new Map();
-  let siguienteId = 1;
+  let siguienteId = primerId;
   let avisos = {
     creada: () => {},
     resuelta: () => {},
     debeTirarSola: () => false,
+    guardar: () => null,
+    borrar: () => {},
   };
 
   function configurar(handlers = {}) {
@@ -55,11 +58,17 @@ export function createPendingRolls({
     };
   }
 
+  // Antes de tirar: si algo falla después, no se repetirá al arrancar.
+  function olvidar(entrada) {
+    if (entrada.guardada != null) avisos.borrar(entrada.guardada);
+  }
+
   function cerrar(id, { automatica, motivo }) {
     const entrada = pendientes.get(id);
     if (!entrada) return null;
     pendientes.delete(id);
     if (entrada.timer) clearTimer(entrada.timer);
+    olvidar(entrada);
     // Una tirada opcional solo la hace su jugador: si vence el plazo o no está,
     // se queda sin usar en vez de gastarle el recurso.
     if (entrada.opcional && motivo !== 'jugador') {
@@ -106,6 +115,7 @@ export function createPendingRolls({
     evaluar = null,
     plazo = plazoMs,
     opcional = false,
+    recuperar = null,
   }) {
     if (typeof tirar !== 'function') throw new Error('Una tirada pendiente necesita saber cómo tirarse');
     return new Promise((resolve) => {
@@ -139,6 +149,7 @@ export function createPendingRolls({
         cerrar(id, { automatica: true, motivo: 'sin-espera' });
         return;
       }
+      entrada.guardada = avisos.guardar(publica(entrada), recuperar);
       entrada.timer = setTimer(() => cerrar(id, { automatica: true, motivo: 'plazo' }), plazo);
       avisos.creada(publica(entrada));
     });
@@ -177,6 +188,7 @@ export function createPendingRolls({
     for (const entrada of lista) {
       pendientes.delete(entrada.id);
       if (entrada.timer) clearTimer(entrada.timer);
+      olvidar(entrada);
       avisos.resuelta(publica(entrada), { automatica: false, motivo: 'cancelada' });
       entrada.resolve({ roll: null, automatica: false, motivo: 'cancelada', cancelada: true });
     }
@@ -205,5 +217,7 @@ export function createPendingRolls({
 // La instancia de la aplicación. Las pruebas de dominio crean la suya con
 // relojes falsos; las de integración acortan el plazo con la variable.
 export const pendingRolls = createPendingRolls({
+  // Tras un reinicio, un número viejo no puede coincidir con una tirada nueva.
+  primerId: Date.now(),
   plazoMs: Number(process.env.TRIDND_PLAZO_TIRADA_MS) || PLAZO_TIRADA_MS,
 });
