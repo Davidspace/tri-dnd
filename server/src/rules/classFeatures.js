@@ -28,6 +28,16 @@ const KI = [
   { key: 'paso-destrabarse', label: 'Paso del viento: destrabarte', points: 1, cost: 'adicional', hint: 'Te destrabas sin gastar la acción. Saltas el doble.' },
 ];
 
+/** Puntos de hechicería que cuesta crear un espacio de cada nivel (hasta 5). */
+export const SLOT_COST = { 1: 2, 2: 3, 3: 5, 4: 6, 5: 7 };
+
+/** Suma de niveles que devuelve la Recuperación arcana. */
+export const arcaneRecoveryBudget = (level) => Math.ceil(level / 2);
+
+/** En qué bestias puede convertirse un druida. */
+const beastLimit = (level) =>
+  (level >= 8 ? 'VD 1 como mucho' : level >= 4 ? 'VD 1/2 como mucho y que no vuele' : 'VD 1/4 como mucho y que no vuele ni nade');
+
 // `rest` es el descanso que los devuelve: uno largo devuelve también los cortos.
 // `cost`, lo que gasta del turno. `pool`, si se elige cuánto gastar. `hint`
 // dice qué hace la mesa sola y qué queda en manos del DM.
@@ -63,6 +73,24 @@ const BY_CLASS = {
       uses: (level) => (level >= 18 ? 3 : level >= 6 ? 2 : level >= 2 ? 1 : 0),
       hint: () => 'Eliges el efecto. Lo resuelve el DM.',
       options: (level) => [expel(level), { key: 'dominio', label: 'Efecto de tu dominio', cost: 'accion', hint: 'El de tu dominio divino. Lo resuelve el DM.' }],
+    },
+  },
+  druid: {
+    'forma-salvaje': {
+      label: 'Forma salvaje', rest: 'corto', cost: 'accion', uses: (level) => (level >= 20 ? Infinity : level >= 2 ? 2 : 0),
+      hint: (level) => `Te conviertes en una bestia que hayas visto (${beastLimit(level)}), hasta ${Math.floor(level / 2)} h. Sus datos los lleva la mesa: la ficha no cambia.`,
+    },
+  },
+  sorcerer: {
+    hechiceria: {
+      label: 'Puntos de hechicería', rest: 'largo', cost: null, pool: true, uses: (level) => (level >= 2 ? level : 0),
+      hint: (level) => `Se cambian por espacios de conjuro y al revés, como acción adicional. También pagan la Metamagia.${level >= 20 ? ' Un descanso corto devuelve 4.' : ''}`,
+    },
+  },
+  wizard: {
+    'recuperacion-arcana': {
+      label: 'Recuperación arcana', rest: 'largo', cost: null, uses: () => 1,
+      hint: (level) => `Al terminar un descanso corto recuperas espacios gastados que sumen ${arcaneRecoveryBudget(level)} ${arcaneRecoveryBudget(level) === 1 ? 'nivel' : 'niveles'} como mucho, ninguno de nivel 6 o más.`,
     },
   },
   paladin: {
@@ -111,6 +139,11 @@ export const hasUses = (entry, amount = 1) => Boolean(entry) && (entry.unlimited
 /** Gastados que quedan tras un descanso. */
 export function resourcesAfterRest(classIndex, spent, rest, level = 1) {
   if (rest === 'largo') return {};
+  // Restauración de hechicero (nivel 20): cuatro puntos por descanso corto.
+  if (classIndex === 'sorcerer' && level >= 20) {
+    const left = (Number(spent.hechiceria) || 0) - 4;
+    return left > 0 ? { hechiceria: left } : {};
+  }
   return Object.fromEntries(Object.entries(spent).filter(([key]) => {
     const definition = BY_CLASS[classIndex]?.[key];
     return definition && restOf(definition, level) === 'largo';

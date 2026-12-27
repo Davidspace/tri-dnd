@@ -14,7 +14,7 @@ test('ataques por acción y usos por nivel, según el SRD', () => {
   assert.deepEqual(max(1), { 'segundo-aliento': 1 });
   assert.deepEqual(max(9), { 'segundo-aliento': 1, oleada: 1, indomable: 1 });
   assert.deepEqual(max(17), { 'segundo-aliento': 1, oleada: 2, indomable: 3 });
-  assert.deepEqual(classResources('wizard', 20), []);
+  assert.deepEqual(classResources('rogue', 20), []);
 });
 
 test('una tirada opcional solo se hace si su jugador la acepta', async () => {
@@ -75,6 +75,10 @@ test('el guerrero ataca varias veces, gana acciones, se cura y repite salvacione
     await attack('arco');
     await assert.rejects(attack('arco'), /Ya has usado tu acción/);
     await use('oleada');
+    // La acción de más no trae otra acción adicional.
+    db.prepare('UPDATE combatants SET bonus_used=1 WHERE id=?').run(own);
+    await assert.rejects(use('segundo-aliento'), /acción adicional/);
+    db.prepare('UPDATE combatants SET bonus_used=0 WHERE id=?').run(own);
     await attack('ballesta');
     await assert.rejects(attack('ballesta'), /recargarse/);
     await attack('arco');
@@ -85,6 +89,11 @@ test('el guerrero ataca varias veces, gana acciones, se cura y repite salvacione
     const hp = db.prepare('SELECT hp_current FROM characters WHERE id=?').get(gor).hp_current;
     assert.ok(hp >= 52 && hp <= 61, `1d10 + 11: ${hp}`);
     await assert.rejects(use('segundo-aliento'), /descanso corto/);
+    // Nunca pasa de los PG máximos.
+    db.prepare("UPDATE characters SET hp_current=88, class_resources=json_remove(class_resources, '$.segundo-aliento') WHERE id=?").run(gor);
+    db.prepare('UPDATE combatants SET bonus_used=0 WHERE id=?').run(own);
+    await use('segundo-aliento');
+    assert.equal(db.prepare('SELECT hp_current FROM characters WHERE id=?').get(gor).hp_current, 90);
     const left = async () => Object.fromEntries((await apiFetch(server.baseUrl, player, 'GET', `/api/characters/${gor}`)).body.character.class_resources.map((r) => [r.key, r.left]));
     assert.deepEqual(await left(), { 'segundo-aliento': 0, oleada: 0, indomable: 1 });
 

@@ -18,6 +18,8 @@ import {
 import { getActiveMapId, touchMap } from './mapLibrary.js';
 import { pendingRolls } from './pendingRolls.js';
 import { rollWithOutcome, saveOutcome } from './rollOutcome.js';
+import { resourceLeft } from './classResources.js';
+import { offerIndomitable } from './indomitable.js';
 import { buildServerD20Roll, buildServerDamageRoll, parseDiceNotation } from './serverDice.js';
 
 const ABILITY_LABELS = {
@@ -192,13 +194,24 @@ function resolveZone(campaignId, target, zone, triggerText) {
       origen: `¡Trampa! ${zone.name}`,
       tirar: () => buildZoneSave(refreshTarget(campaignId, target) ?? target, zone),
       alTirar: (roll) => {
-        const fresh = refreshTarget(campaignId, target);
-        if (!fresh || isTargetDown(fresh)) return;
-        const result = finishZone(campaignId, fresh, zone, triggerText, roll);
-        const mapId = getActiveMapId(campaignId);
-        if (mapId) touchMap(mapId);
-        notifyCampaignMap(campaignId);
-        if (result.changed) notifyCombat(campaignId);
+        const finish = (last, shown = false) => {
+          const fresh = refreshTarget(campaignId, target);
+          if (!fresh || isTargetDown(fresh)) return;
+          const result = finishZone(campaignId, fresh, zone, triggerText, last, shown);
+          const mapId = getActiveMapId(campaignId);
+          if (mapId) touchMap(mapId);
+          notifyCampaignMap(campaignId);
+          if (result.changed) notifyCombat(campaignId);
+        };
+        if (zoneSaved(roll, zone) || !resourceLeft(target.character.id, 'indomable')) return finish(roll);
+        // Con Indomable, el efecto espera a que decida si la repite.
+        postZoneSave(campaignId, target, zone, roll);
+        offerIndomitable({
+          campaignId, character: target.character, caracteristica: zone.save_ability,
+          etiqueta: `Salvación de ${ABILITY_LABELS[zone.save_ability]} contra ${zone.name}`,
+          tirar: () => buildZoneSave(refreshTarget(campaignId, target) ?? target, zone),
+        }).then((again) => finish(again ?? roll, !again))
+          .catch((error) => console.error('[peligros] no se pudo aplicar una trampa:', error));
       },
     });
     return { changed: false, damage: 0, pending: true };
@@ -207,18 +220,24 @@ function resolveZone(campaignId, target, zone, triggerText) {
   return finishZone(campaignId, target, zone, triggerText, zone.save_ability ? buildZoneSave(target, zone) : null);
 }
 
-function finishZone(campaignId, target, zone, triggerText, saveRoll) {
+const zoneSaved = (roll, zone) => !roll.fumble && (roll.crit || roll.total >= zone.save_dc);
+
+// La salvación rueda en todas las pantallas (Fase 4c), no solo se narra
+function postZoneSave(campaignId, target, zone, roll) {
+  postRollMessage(
+    campaignId,
+    rollWithOutcome({ ...roll, kind: 'save' }, saveOutcome({ saved: zoneSaved(roll, zone), dc: zone.save_dc, targetName: target.name })),
+    { userId: isPlayerCharacter(target) ? target.character.user_id : null }
+  );
+}
+
+function finishZone(campaignId, target, zone, triggerText, saveRoll, shown = false) {
   let saved = false;
   let saveText = '';
   if (zone.save_ability && saveRoll) {
-    saved = !saveRoll.fumble && (saveRoll.crit || saveRoll.total >= zone.save_dc);
+    saved = zoneSaved(saveRoll, zone);
     saveText = `${ABILITY_LABELS[zone.save_ability]} CD ${zone.save_dc}: ${saveRoll.total} (${saved ? 'éxito' : 'fallo'}). `;
-    // La salvación rueda en todas las pantallas (Fase 4c), no solo se narra
-    postRollMessage(
-      campaignId,
-      rollWithOutcome({ ...saveRoll, kind: 'save' }, saveOutcome({ saved, dc: zone.save_dc, targetName: target.name })),
-      { userId: isPlayerCharacter(target) ? target.character.user_id : null }
-    );
+    if (!shown) postZoneSave(campaignId, target, zone, saveRoll);
   }
 
   let damageResult = { damage: 0, changed: false, downed: false, suffix: '' };

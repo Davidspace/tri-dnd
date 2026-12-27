@@ -56,8 +56,9 @@ import {
 } from './services/concentration.js';
 import { attackNameEs } from './rules/attackNames.js';
 import { isBoardHealing } from './rules/healing.js';
-import { resourceLeft, spendResource } from './services/classResources.js';
+import { resourceLeft } from './services/classResources.js';
 import { feedRage, rageResistances } from './services/rage.js';
+import { offerIndomitable } from './services/indomitable.js';
 import { rollGrantFor, rollGrants, setRollGrant, spendRollGrant, takeRollEdge } from './services/rollGrants.js';
 import { endRage, rollInspiration, useClassResource } from './services/useClassResource.js';
 import { applyHealing, healingBlock, vitalsOf } from './services/healing.js';
@@ -2171,21 +2172,9 @@ export function setupSockets(io) {
       alTirar: (roll, meta) => { saved = publish(roll, meta) ?? null; },
       evaluar,
     });
-    if (tipo !== 'salvacion' || saved !== false || first.cancelada || !resourceLeft(character.id, 'indomable')) return first;
-    const again = await pendingRolls.solicitar({
-      campaignId, characterId: character.id, ownerUserId, tipo: 'indomable', opcional: true,
-      etiqueta: 'Usar Indomable', nombre: character.name, caracteristica,
-      origen: `Has fallado: ${etiqueta}. Puedes repetirla y quedarte con la nueva tirada.`,
-      tirar: () => {
-        spendResource(character.id, 'indomable');
-        notifyCharacter(campaignId, character.id);
-        postSystemMessage(campaignId, `${character.name} es indomable y repite la salvación.`);
-        return build();
-      },
-      alTirar: publish,
-      evaluar,
-    });
-    return again.roll ? again : first;
+    if (!['salvacion', 'concentracion'].includes(tipo) || saved !== false || first.cancelada) return first;
+    const roll = await offerIndomitable({ campaignId, character, etiqueta, caracteristica, tirar: build, alTirar: publish, evaluar });
+    return roll ? { ...first, roll } : first;
   }
 
   // Salvación de concentración: la tirada (bonificador de la ficha si es un
@@ -2199,7 +2188,9 @@ export function setupSockets(io) {
     });
   }
 
-  function resolveConcentrationRoll(campaignId, row, roll, targetDc, authorId) {
+  // Enseña la tirada. Lo que pasa con el conjuro va aparte: entre medias, un
+  // guerrero puede repetirla con Indomable.
+  function postConcentrationRoll(campaignId, row, roll, targetDc, authorId) {
     const outcome = resolveConcentrationSave({ total: roll.total, natural: roll.natural, dc: targetDc });
     const rollNote = insertMessage({
       campaignId,
@@ -2210,6 +2201,10 @@ export function setupSockets(io) {
       ),
     });
     io.to(roomName(campaignId)).emit('chat:new', rollNote);
+    return outcome;
+  }
+
+  function settleConcentration(campaignId, row, roll, outcome, targetDc) {
     const spell = row.concentration_spell;
     const current = db.prepare('SELECT concentration_spell FROM combatants WHERE id = ?').get(row.id);
     if (!outcome.held && current?.concentration_spell === spell) {
@@ -2222,12 +2217,12 @@ export function setupSockets(io) {
         : `${row.name} pierde la concentración en ${spell} (${roll.total} contra CD ${targetDc}).`
     );
     broadcastCombat(campaignId);
-    return outcome;
   }
 
   concentrationRequester = (campaignId, combatant, dc) => {
     const character = db.prepare('SELECT * FROM characters WHERE id = ?').get(combatant.character_id);
     if (!character) return;
+    let settle = null;
     // Una pendiente por cada golpe: el SRD pide una salvación por cada fuente
     // de daño. Si la primera falla, las siguientes ya no tienen nada que salvar.
     requestCharacterRoll({
@@ -2246,10 +2241,12 @@ export function setupSockets(io) {
       publish: (roll) => {
         const row = db.prepare('SELECT * FROM combatants WHERE id = ?').get(combatant.id);
         // Si entretanto cayó inconsciente o dejó de concentrar, ya no hay nada que salvar
-        if (!row?.concentration_spell) return;
-        resolveConcentrationRoll(campaignId, row, roll, dc, character.user_id);
+        if (!row?.concentration_spell) return null;
+        const outcome = postConcentrationRoll(campaignId, row, roll, dc, character.user_id);
+        settle = () => settleConcentration(campaignId, row, roll, outcome, dc);
+        return outcome.held;
       },
-    });
+    }).then(() => settle?.());
   };
 
   // Ritual de iniciativa (Fase 4c): al empezar el combate cada jugador tira la
@@ -3884,7 +3881,7 @@ export function setupSockets(io) {
 
     // Recursos de clase que se activan en la mesa. Indomable no pasa por aquí:
     // se ofrece solo al fallar una salvación.
-    socket.on('combate:recurso-clase', ({ campaignId, characterId, resource, option, amount, targetId }, cb) => {
+    socket.on('combate:recurso-clase', ({ campaignId, characterId, resource, option, amount, targetId, level, slots }, cb) => {
       const membership = getMembership(campaignId, user.id);
       const character = membership && db
         .prepare("SELECT id, user_id FROM characters WHERE id = ? AND campaign_id = ? AND kind = 'pj'").get(characterId, campaignId);
@@ -3892,7 +3889,7 @@ export function setupSockets(io) {
       if (membership.role !== 'dm' && character.user_id !== user.id) return cb?.({ error: 'Ese personaje no es tuyo' });
       if (resource === 'inspiracion-recibida') return cb?.(rollInspiration(user.id, character.id));
       if (resource === 'furia' && option === 'terminar') return cb?.(endRage(user.id, character.id));
-      cb?.(useClassResource(user.id, { characterId: character.id, resource, option, amount, targetId }));
+      cb?.(useClassResource(user.id, { characterId: character.id, resource, option, amount, targetId, level, slots }));
     });
 
     // Pone o quita una condición de combate a un combatiente (envenenado,
@@ -3961,7 +3958,16 @@ export function setupSockets(io) {
         ? db.prepare('SELECT * FROM characters WHERE id = ?').get(row.character_id)
         : null;
       const roll = buildConcentrationRoll(row, character);
-      const outcome = resolveConcentrationRoll(campaignId, row, roll, targetDc, user.id);
+      const outcome = postConcentrationRoll(campaignId, row, roll, targetDc, user.id);
+      if (outcome.held || !character || !resourceLeft(character.id, 'indomable')) settleConcentration(campaignId, row, roll, outcome, targetDc);
+      else {
+        offerIndomitable({
+          campaignId, character, etiqueta: `Concentración en ${row.concentration_spell}`, caracteristica: 'con',
+          tirar: () => buildConcentrationRoll(row, character),
+        }).then((again) => settleConcentration(
+          campaignId, row, again ?? roll, again ? postConcentrationRoll(campaignId, row, again, targetDc, user.id) : outcome, targetDc
+        ));
+      }
       cb?.({ ok: true, held: outcome.held, total: roll.total, dc: targetDc });
     });
 
@@ -3993,7 +3999,7 @@ export function setupSockets(io) {
         if (!owns) return cb?.({ error: 'Ese personaje no es tuyo' });
       }
 
-      const character = db.prepare('SELECT hp_current FROM characters WHERE id = ?').get(row.character_id);
+      const character = db.prepare('SELECT * FROM characters WHERE id = ?').get(row.character_id);
       if (!character || character.hp_current > 0) {
         return cb?.({ error: 'Ese personaje no está agonizando' });
       }
@@ -4013,67 +4019,83 @@ export function setupSockets(io) {
         return cb?.({ error: 'Ya se ha tirado la salvación de muerte de este turno' });
       }
 
-      const die = Number.isInteger(d20) ? d20 : Math.round(Number(roll?.total)) || 1;
-      const result = recordDeathSave(campaignId, row.id, die);
-      if (!result.ok) return cb?.(result);
-
-      // Con un 20 natural el personaje recupera 1 PG (vuelve en sí). En ese
-      // caso conserva el turno para poder actuar; es la excepción deliberada
-      // al avance automático de la salvación de muerte.
-      if (result.outcome === 'revive') {
-        db.prepare("UPDATE characters SET hp_current = 1, updated_at = datetime('now') WHERE id = ?").run(row.character_id);
-      }
-
-      if (roll) {
-        // Veredicto de la salvación de muerte: CD 10, sin objetivo que revelar;
-        // el 20 y el 1 naturales tienen su propio sello.
+      // Veredicto de la salvación de muerte: CD 10, sin objetivo que revelar;
+      // el 20 y el 1 naturales tienen su propio sello.
+      const publishDeathRoll = (shown, die, outcome) => {
         const deathOutcome = {
           tipo: 'muerte',
           objetivo: row.name,
           contra: { etiqueta: 'CD', valor: 10 },
-          resultado:
-            result.outcome === 'revive'
-              ? 'critico'
-              : die === 1
-                ? 'pifia'
-                : ['exito', 'estable'].includes(result.outcome)
-                  ? 'supera'
-                  : 'no-supera',
+          resultado: outcome === 'revive' ? 'critico' : die === 1 ? 'pifia' : ['exito', 'estable'].includes(outcome) ? 'supera' : 'no-supera',
         };
-        const rollMessage = insertMessage({
-          campaignId,
-          userId: user.id,
-          type: 'roll',
-          body: JSON.stringify(rollWithOutcome(roll, deathOutcome)),
-        });
-        io.to(roomName(campaignId)).emit('chat:new', rollMessage);
-      }
-
-      const bodies = {
-        revive: `${row.name} saca un 20 natural en su salvación de muerte y vuelve en sí con 1 PG.`,
-        estable: `${row.name} logra su tercera salvación de muerte y se estabiliza.`,
-        exito: `${row.name} supera una salvación de muerte (${result.successes}/3).`,
-        fallo: `${row.name} falla una salvación de muerte (${result.failures}/3).`,
-        muere: `${row.name} falla su tercera salvación de muerte y muere.`,
+        postRollMessage(campaignId, rollWithOutcome(shown, deathOutcome), { userId: user.id });
       };
-      const note = insertMessage({ campaignId, userId: user.id, type: 'system', body: bodies[result.outcome] });
-      io.to(roomName(campaignId)).emit('chat:new', note);
 
-      const mapId = getActiveMapId(campaignId);
-      if (mapId) touchMap(mapId);
-      if (result.outcome === 'revive') {
-        notifyCampaignMap(campaignId);
-        broadcastCombat(campaignId);
-        cb?.({ ok: true, outcome: result.outcome, turnAdvanced: false });
-        return;
-      }
+      // Apunta el resultado, lo cuenta y pasa el turno. `shown`, la tirada que
+      // falta por enseñar.
+      const settleDeathSave = (die, shown) => {
+        const result = recordDeathSave(campaignId, row.id, die);
+        if (!result.ok) return result;
 
-      const advanceResult = advanceAndPublishTurn(campaignId, { mapChanged: true });
-      cb?.({
-        ok: true,
-        outcome: result.outcome,
-        turnAdvanced: !advanceResult.error,
-        turnError: advanceResult.error,
+        // Con un 20 natural el personaje recupera 1 PG (vuelve en sí). En ese
+        // caso conserva el turno para poder actuar; es la excepción deliberada
+        // al avance automático de la salvación de muerte.
+        if (result.outcome === 'revive') {
+          db.prepare("UPDATE characters SET hp_current = 1, updated_at = datetime('now') WHERE id = ?").run(row.character_id);
+        }
+
+        if (shown) publishDeathRoll(shown, die, result.outcome);
+
+        const bodies = {
+          revive: `${row.name} saca un 20 natural en su salvación de muerte y vuelve en sí con 1 PG.`,
+          estable: `${row.name} logra su tercera salvación de muerte y se estabiliza.`,
+          exito: `${row.name} supera una salvación de muerte (${result.successes}/3).`,
+          fallo: `${row.name} falla una salvación de muerte (${result.failures}/3).`,
+          muere: `${row.name} falla su tercera salvación de muerte y muere.`,
+        };
+        const note = insertMessage({ campaignId, userId: user.id, type: 'system', body: bodies[result.outcome] });
+        io.to(roomName(campaignId)).emit('chat:new', note);
+
+        const mapId = getActiveMapId(campaignId);
+        if (mapId) touchMap(mapId);
+        if (result.outcome === 'revive') {
+          notifyCampaignMap(campaignId);
+          broadcastCombat(campaignId);
+          return { ok: true, outcome: result.outcome, turnAdvanced: false };
+        }
+
+        // Si el turno ya ha pasado mientras decidía, no se avanza dos veces.
+        const turnId = db.prepare('SELECT combat_turn_id FROM game_tables WHERE campaign_id = ?').get(campaignId)?.combat_turn_id;
+        if (turnId !== row.id) {
+          broadcastCombat(campaignId);
+          return { ok: true, outcome: result.outcome, turnAdvanced: false };
+        }
+        const advanceResult = advanceAndPublishTurn(campaignId, { mapChanged: true });
+        return {
+          ok: true,
+          outcome: result.outcome,
+          turnAdvanced: !advanceResult.error,
+          turnError: advanceResult.error,
+        };
+      };
+
+      const die = Number.isInteger(d20) ? d20 : Math.round(Number(roll?.total)) || 1;
+      if (die >= 10 || !resourceLeft(character.id, 'indomable')) return cb?.(settleDeathSave(die, roll));
+
+      // Falla con Indomable disponible: se enseña la tirada, se bloquea otra en
+      // este turno y el fallo no cuenta hasta que decida.
+      db.prepare('UPDATE combatants SET death_save_round = ? WHERE id = ?').run(table.combat_round, row.id);
+      if (roll) publishDeathRoll(roll, die, 'fallo');
+      broadcastCombat(campaignId);
+      cb?.({ ok: true, outcome: 'pendiente', turnAdvanced: false });
+      offerIndomitable({
+        campaignId, character, etiqueta: 'Salvación de muerte',
+        tirar: () => buildServerD20Roll({ label: 'Salvación de muerte', actorName: row.name }),
+      }).then((again) => {
+        // Pudieron curarlo o rematarlo mientras decidía.
+        const now = db.prepare('SELECT death_state FROM combatants WHERE id = ?').get(row.id);
+        if (now?.death_state !== DEATH_STATES.DYING) return;
+        settleDeathSave(again ? again.groups[0].results[0].kept : die, again);
       });
     });
 

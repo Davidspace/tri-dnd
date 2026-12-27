@@ -21,6 +21,8 @@ import { recordDrop } from './combatLedger.js';
 import { dropLootMarker, rollLoot } from './loot.js';
 import { buildServerD20Roll, buildServerDamageRoll } from './serverDice.js';
 import { feedRage, rageResistances } from './rage.js';
+import { resourceLeft } from './classResources.js';
+import { offerIndomitable } from './indomitable.js';
 import { takeRollEdge } from './rollGrants.js';
 import { endCombatIfNoEnemiesLeft, recordDamageAtZero, startDeathSaves } from './turnEconomy.js';
 import { isMassiveDamage } from './combatLifecycle.js';
@@ -316,6 +318,7 @@ function resolveTypes(campaignId, target, effects, types, trigger) {
   // aplica todo de una vez, con la vida y la posición ya actualizadas.
   (async () => {
     const saves = {};
+    const shown = new Set();
     for (const type of savingTypes) {
       const effect = effects[type];
       const { roll, cancelada } = await pendingRolls.solicitar({
@@ -332,13 +335,23 @@ function resolveTypes(campaignId, target, effects, types, trigger) {
       });
       if (cancelada) return;
       saves[type] = roll;
+      if (fluidSaved(roll, effect) || !resourceLeft(target.character.id, 'indomable')) continue;
+      // Con Indomable, el efecto espera a que decida si la repite.
+      postFluidSave(campaignId, target, effect, roll);
+      const again = await offerIndomitable({
+        campaignId, character: target.character, caracteristica: effect.saveAbility,
+        etiqueta: `Salvación de ${ABILITY_LABELS[effect.saveAbility]} contra ${FLUID_LABELS[type]}`,
+        tirar: () => buildFluidSave(target, type, effect),
+      });
+      if (again) saves[type] = again;
+      else shown.add(type);
     }
     const mapId = getActiveMapId(campaignId);
     const fresh = mapId
       ? resolveEnvironmentalTarget(campaignId, mapId, 'personaje', target.character.id)
       : null;
     if (!fresh || isFluidTargetDown(fresh)) return;
-    const result = applyTypes(campaignId, fresh, effects, types, trigger, saves);
+    const result = applyTypes(campaignId, fresh, effects, types, trigger, saves, shown);
     if (mapId) touchMap(mapId);
     notifyCampaignMap(campaignId);
     if (result.changed) notifyCombat(campaignId);
@@ -346,7 +359,19 @@ function resolveTypes(campaignId, target, effects, types, trigger) {
   return { changed, outcomes: [], pending: true };
 }
 
-function applyTypes(campaignId, target, effects, types, trigger, saves) {
+const fluidSaved = (roll, effect) => !roll.fumble && (roll.crit || roll.total >= effect.saveDc);
+
+// La salvación rueda en todas las pantallas (Fase 4c)
+function postFluidSave(campaignId, target, effect, roll) {
+  postRollMessage(
+    campaignId,
+    rollWithOutcome({ ...roll, kind: 'save' }, saveOutcome({ saved: fluidSaved(roll, effect), dc: effect.saveDc, targetName: target.name })),
+    { userId: isPlayerCharacter(target) ? target.character.user_id : null }
+  );
+}
+
+// `shown`: tipos cuya salvación ya se ha enseñado en la mesa.
+function applyTypes(campaignId, target, effects, types, trigger, saves, shown = new Set()) {
   let changed = false;
   const outcomes = [];
   for (const type of types) {
@@ -356,14 +381,9 @@ function applyTypes(campaignId, target, effects, types, trigger, saves) {
     let saveText = '';
     if (effect.saveAbility) {
       const roll = saves?.[type] ?? buildFluidSave(target, type, effect);
-      saved = !roll.fumble && (roll.crit || roll.total >= effect.saveDc);
+      saved = fluidSaved(roll, effect);
       saveText = `${ABILITY_LABELS[effect.saveAbility]} CD ${effect.saveDc}: ${roll.total} (${saved ? 'éxito' : 'fallo'}). `;
-      // La salvación rueda en todas las pantallas (Fase 4c)
-      postRollMessage(
-        campaignId,
-        rollWithOutcome({ ...roll, kind: 'save' }, saveOutcome({ saved, dc: effect.saveDc, targetName: target.name })),
-        { userId: isPlayerCharacter(target) ? target.character.user_id : null }
-      );
+      if (!shown.has(type)) postFluidSave(campaignId, target, effect, roll);
     }
 
     let damageResult = { damage: 0, changed: false, downed: false, suffix: '' };

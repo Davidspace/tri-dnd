@@ -48,13 +48,14 @@ async function waitForHealth(baseUrl, child, logs) {
 // Arranca el servidor en un proceso aparte contra una carpeta de datos
 // temporal. Devuelve la URL base, el health inicial y un `stop()` que mata el
 // proceso y borra los datos. Envuelve todo el cuerpo del test en try/finally
-// llamando a `stop()`.
-export async function startTestServer() {
+// llamando a `stop()`. `azar` fija todas las tiradas del servidor (0 a 1), para
+// que un 20 natural no cambie el resultado de la prueba.
+export async function startTestServer({ azar = null } = {}) {
   const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'tridnd-it-'));
   const port = await freePort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const logs = [];
-  const child = spawn(process.execPath, ['src/index.js'], {
+  const child = spawn(process.execPath, [...(azar == null ? [] : ['--import', `data:text/javascript,Math.random=()=>${azar}`]), 'src/index.js'], {
     cwd: serverDir,
     env: {
       ...process.env,

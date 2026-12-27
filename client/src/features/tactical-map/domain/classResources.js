@@ -1,11 +1,17 @@
 // Qué botones ofrecen los recursos de clase y por qué están apagados. Espejo de
 // lo que valida el servidor (`useClassResource`): anticipa, no decide.
 
-const UNITS = { ki: 'puntos de ki', imposicion: 'PG de reserva' };
+const UNITS = { ki: 'puntos de ki', hechiceria: 'puntos de hechicería', imposicion: 'PG de reserva' };
+
+/** «1 punto», «5 puntos». */
+export const usesPhrase = (points) => `${points} ${points === 1 ? 'punto' : 'puntos'}`;
+
+/** Niveles de espacio que suma una selección { nivel: cuántos }. */
+export const recoveredLevels = (picked) => Object.entries(picked).reduce((sum, [level, count]) => sum + Number(level) * count, 0);
 
 /** ¿Hace falta elegir algo antes de gastarlo? */
 export function needsChoice(entry, combatant) {
-  return entry.options.length > 0 || Boolean(entry.target) || (entry.key === 'furia' && Boolean(combatant?.raging));
+  return entry.options.length > 0 || Boolean(entry.target || entry.exchange || entry.recover) || (entry.key === 'furia' && Boolean(combatant?.raging));
 }
 
 /** «2/3», o «∞» si no se agota. */
@@ -34,6 +40,8 @@ export function resourceReason(entry, context) {
   if (act.reason === 'inconsciente') return act.message;
   // Dejar la furia no gasta un uso: se ofrece aunque sea la última.
   if (entry.key === 'furia' && combatant?.raging) return costReason('adicional', context);
+  // A cero todavía se pueden sacar puntos de un espacio.
+  if (entry.exchange) return null;
   if (!entry.unlimited && !entry.left) return `Ya has usado ${entry.label}. Vuelve con un descanso ${entry.rest}.`;
   if (entry.key === 'oleada') {
     if (!gated) return 'La mesa está en modo libre. No hay turnos que gastar.';
@@ -43,6 +51,7 @@ export function resourceReason(entry, context) {
   }
   // El ki también se gasta fuera de turno: cada técnica pone sus condiciones.
   if (entry.key === 'ki') return null;
+  if (entry.recover) return entry.recover.reason;
   return costReason(entry.cost, context) ?? (entry.key === 'segundo-aliento' && hp >= max ? 'Tienes todos tus puntos de golpe.' : null);
 }
 
@@ -55,6 +64,12 @@ export function optionReason(entry, option, context) {
   if (!context.combatant.attacked) return 'Primero tienes que atacar.';
   return context.combatant.attacksLeft > 0 ? 'Termina antes los ataques que te quedan.' : null;
 }
+
+/** Por qué no se pueden cambiar ahora puntos y espacios, o null. */
+export const exchangeReason = (context) => costReason('adicional', context);
+
+/** ¿Se enseña en la barra? Indomable aparece al fallar; la Recuperación arcana, fuera de combate. */
+export const onHotbar = (entry, gated) => entry.key !== 'indomable' && !(entry.recover && gated);
 
 /** A quién puede ir: Imponer las manos vale sobre uno mismo; inspirar, no. */
 export function resourceTargets(entry, combatants, characterId) {

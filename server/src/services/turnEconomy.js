@@ -22,6 +22,7 @@ import { consumeMonsterAttack, parseMultiattackState } from './monsterActions.js
 import { syncBossResources } from './bossActions.js';
 import { abilityModifier } from '../rules/abilities.js';
 import { settleRage, tickRage } from './rage.js';
+import { closeRestWindow } from './classResources.js';
 import { attacksPerAction } from '../rules/classFeatures.js';
 
 let conditionExpirationNotifier = null;
@@ -227,6 +228,7 @@ export function ensureTurnStarted(campaignId) {
 export function activateTurnMode(campaignId, { rerollAll = true, deferPj = null } = {}) {
   db.prepare('DELETE FROM opportunity_attacks WHERE campaign_id = ?').run(campaignId);
   db.prepare('UPDATE game_tables SET combat_active = 1 WHERE campaign_id = ?').run(campaignId);
+  closeRestWindow(campaignId);
   resetBreath(campaignId);
   scaleDragonsForParty(campaignId);
   db.prepare(

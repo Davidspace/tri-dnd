@@ -709,7 +709,7 @@ export const useRoom = create((set, get) => ({
     );
   },
 
-  /** Usa un recurso de clase. `choice` lleva lo elegido: { option, amount, targetId }. */
+  /** Usa un recurso de clase. `choice` lleva lo elegido: { option, amount, targetId, level, slots }. */
   spendClassResource(characterId, resource, choice = {}) {
     const { campaignId } = get();
     if (!socket || !campaignId) return Promise.resolve({ error: 'Sin conexión con la mesa' });

@@ -114,6 +114,7 @@ export function restCampaign(campaignId, type) {
         // Los espacios gastados vuelven enteros: es justo lo que devuelve un
         // descanso largo.
         spells.slotsUsed = {};
+        delete spells.slotsExtra;
         delete spells.lastCast;
         update.run(spent, JSON.stringify(spells), character.id);
         restored.push({

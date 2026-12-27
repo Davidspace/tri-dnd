@@ -52,7 +52,8 @@ const ABILITY_KEYS = ['str', 'dex', 'con', 'int', 'wis', 'cha'];
 const DM_CATEGORIES = new Set(['enemigo', 'jefe', 'pnj']);
 
 function spellResources(row) {
-  return { spell_slots: slotState(row), last_cast: lastCast(row) };
+  // Los puntos de hechicería y la Recuperación arcana dependen de los espacios.
+  return { spell_slots: slotState(row), last_cast: lastCast(row), class_resources: resourcesFor(row) };
 }
 
 // La mesa tiene que saber qué conjuros curan sin pedir uno a uno el compendio.
@@ -69,7 +70,6 @@ function serialize(row) {
   if (c.kind === 'pj') c.spells = withHealing(c.spells);
   // Calculado: null significa que esta ficha lanza sin límite de espacios.
   Object.assign(c, spellResources(row));
-  c.class_resources = resourcesFor(row);
   c.unarmed = unarmedStrike({
     classIndex: row.class_index, level: row.level, abilities: c.abilities, armored: wearsArmor(c.inventory),
   });
@@ -211,10 +211,12 @@ charactersRouter.post('/:id/lanzar', (req, res) => {
 charactersRouter.post('/:id/recursos', (req, res) => {
   const row = getOwned(req, res);
   if (!row) return;
-  const { resource, amount } = req.body ?? {};
+  const { resource, amount, option, level, slots } = req.body ?? {};
+  // Estos los resuelve la app también sin tablero; el resto solo se descuenta.
+  const resolved = ['segundo-aliento', 'recuperacion-arcana'].includes(resource) || (resource === 'hechiceria' && option);
   const result = resource === 'inspiracion-recibida' ? rollInspiration(req.user.id, row.id)
     : useClassResource(req.user.id, {
-        characterId: row.id, resource, amount, option: resource === 'segundo-aliento' ? null : 'narrado',
+        characterId: row.id, resource, amount, level, slots, option: resolved ? option ?? null : 'narrado',
       });
   if (!result.ok) return res.status(400).json({ error: result.error });
   res.json({ ...result, character: serialize(db.prepare('SELECT * FROM characters WHERE id = ?').get(row.id)) });
@@ -514,8 +516,8 @@ charactersRouter.put('/:id', (req, res) => {
   // Los espacios gastados son del servidor: la ficha guarda el grimorio entero
   // y su copia puede ir por detrás de lo lanzado en la mesa.
   if (row.kind !== 'boss' && plainUpdates.spells) {
-    const { slots, slotsUsed, lastCast: open } = JSON.parse(row.spells || '{}');
-    values[updates.indexOf('spells = ?')] = JSON.stringify({ ...plainUpdates.spells, slots, slotsUsed, lastCast: open });
+    const { slots, slotsUsed, slotsExtra, lastCast: open } = JSON.parse(row.spells || '{}');
+    values[updates.indexOf('spells = ?')] = JSON.stringify({ ...plainUpdates.spells, slots, slotsUsed, slotsExtra, lastCast: open });
   }
 
   // CA derivada (Fase A): cualquier cambio que pueda afectarla se recalcula

@@ -57,7 +57,7 @@ Las propuestas de creación de personajes, progresión y juego en mesa se recoge
 
 Deuda que ese programa paga, anotada en la tabla de [docs/VERTICAL-SLICE.md](docs/VERTICAL-SLICE.md):
 
-1. **Consumo de recursos**: los espacios de conjuro ya se gastan (fase 1). También los del guerrero, bárbaro, monje, bardo, clérigo y paladín. Faltan mago, hechicero y la forma salvaje del druida (fase 2).
+1. **Consumo de recursos**: los espacios de conjuro ya se gastan (fase 1). También los recursos de clase del SRD: guerrero, bárbaro, monje, bardo, clérigo, paladín, mago, hechicero y druida (fase 2). La forma salvaje cuenta usos y duración; los datos de la bestia los lleva la mesa.
 2. **Traducción del compendio por lotes**: ~890 entradas sin `name_es` (407 rasgos de clase, 362 objetos mágicos, 38 rasgos raciales, 33 secciones de reglas, 16 idiomas, 12 subclases…), que se enseñan en inglés con etiqueta «EN» (Astra, en paralelo a la fase 7).
 3. **Simulacro de rollback y restauración** en un entorno aislado, lo único que le falta a la fase de estabilización (fuera de las fases de código).
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { api } from '../api.js';
 import { usesLabel, usesText } from '../features/tactical-map/domain/classResources.js';
 import AmountStepper from './AmountStepper.jsx';
+import SlotExchange from './SlotExchange.jsx';
 
 const BUTTON = 'min-h-9 rounded-sm border border-gold/60 px-3 text-sm text-bone hover:bg-gold/10 disabled:opacity-50';
 
@@ -16,13 +17,13 @@ export default function ClassResources({ char, editable, beforeUse, onUsed }) {
   const entries = char.class_resources ?? [];
   if (!entries.length && !char.inspiration_die) return null;
 
-  async function use(resource, amount = 1) {
+  async function use(resource, choice = {}) {
     setBusy(true);
     setNotice('');
     try {
       await beforeUse?.();
-      const { healed, total } = await api(`/characters/${char.id}/recursos`, { method: 'POST', body: { resource, amount } });
-      setNotice(total ? `Tu inspiración suma ${total}.` : healed != null ? `Recuperas ${healed} PG.` : 'Gastado.');
+      const { healed, total } = await api(`/characters/${char.id}/recursos`, { method: 'POST', body: { resource, amount: 1, ...choice } });
+      setNotice(total ? `Tu inspiración suma ${total}.` : healed != null ? `Recuperas ${healed} PG.` : choice.option || choice.slots ? 'Hecho.' : 'Gastado.');
       await onUsed?.();
     } catch (e) {
       setNotice(e.message || 'No se pudo usar.');
@@ -48,17 +49,20 @@ export default function ClassResources({ char, editable, beforeUse, onUsed }) {
                 <p className="text-sm text-bone">
                   {entry.label} <span className="ml-1 font-mono text-gold" role="img" aria-label={usesText(entry)}>{usesLabel(entry)}</span>
                 </p>
-                <p className="text-xs text-bone/70">{entry.hint}{entry.unlimited ? '' : ` Vuelve con un descanso ${entry.rest}.`}</p>
+                <p className="text-xs text-bone/70">{entry.hint}{entry.unlimited ? '' : ` ${entry.pool ? 'Vuelven' : 'Vuelve'} con un descanso ${entry.rest}.`}</p>
               </div>
-              {editable && (
+              {editable && !entry.recover && (
                 <span className="flex items-center gap-2">
                   {entry.pool && entry.left > 0 && (
                     <AmountStepper value={amount} max={entry.left} label={`Cuánto gastar de ${entry.label}`}
                       onChange={(next) => setAmounts((all) => ({ ...all, [entry.key]: next }))} />
                   )}
                   <button type="button" className={BUTTON} disabled={busy || (!entry.unlimited && !entry.left)}
-                    aria-label={`Usar ${entry.label}`} onClick={() => use(entry.key, entry.pool ? amount : 1)}>Usar</button>
+                    aria-label={`Usar ${entry.label}`} onClick={() => use(entry.key, { amount: entry.pool ? amount : 1 })}>{entry.exchange ? 'Metamagia' : 'Usar'}</button>
                 </span>
+              )}
+              {editable && (entry.exchange || (entry.recover && entry.left > 0)) && (
+                <div className="w-full"><SlotExchange entry={entry} busy={busy} onUse={(choice) => use(entry.key, choice)} /></div>
               )}
             </li>
           );

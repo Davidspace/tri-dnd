@@ -1,13 +1,14 @@
 // Usar un recurso de clase, desde el tablero o desde la ficha. La mesa resuelve
 // lo que es economía de turno o números; el resto lo anuncia y lo decide el DM.
 import { db } from '../db.js';
-import { hasUses, inspirationDie, rageDamage } from '../rules/classFeatures.js';
+import { SLOT_COST, hasUses, inspirationDie, rageDamage } from '../rules/classFeatures.js';
 import { abilityModifier, proficiencyBonus } from '../rules/abilities.js';
 import { getActiveMapId } from './mapLibrary.js';
 import { gridDistance } from './combatGeometry.js';
 import { applyHealing, healingBlock, vitalsOf } from './healing.js';
 import { startRage } from './rage.js';
-import { resourcesFor, spendResource } from './classResources.js';
+import { regainResource, resourcesFor, spendResource } from './classResources.js';
+import { createSlot, planRecovery, spendSlot } from './spellSlots.js';
 import { notifyCampaignMap, notifyCharacter, notifyCombat, postRollMessage, postSystemMessage } from './liveMap.js';
 import { buildServerDamageRoll } from './serverDice.js';
 import { tryActionSurge, tryFlurry, trySpecialAction, trySpendAction, trySpendBonus } from './turnEconomy.js';
@@ -40,7 +41,8 @@ function ally(character, targetId, feet, { self = false } = {}) {
 const say = (character, userId, text) => {
   if (character.campaign_id) postSystemMessage(character.campaign_id, `${character.name} ${text}`, { userId });
 };
-const points = (amount) => (amount === 1 ? '1 punto de ki' : `${amount} puntos de ki`);
+const POINTS = { ki: 'de ki', hechiceria: 'de hechicería' };
+const points = (amount, key = 'ki') => `${amount} ${amount === 1 ? 'punto' : 'puntos'} ${POINTS[key]}`;
 
 // Cada uso valida y cobra el turno en `pay`; si todo va bien se gastan `amount`
 // usos y después corre `apply`. Nada se descuenta de un intento inválido.
@@ -103,6 +105,48 @@ const USES = {
     }
     return option ? fail('Esa técnica no existe') : narrated({ character, amount, userId, text: `gasta ${points(amount)}` });
   },
+
+  hechiceria: ({ character, entry, option, amount, level, userId }) => {
+    if (!option) return narrated({ character, amount, userId, text: `gasta ${points(amount, 'hechiceria')}` });
+    const choice = { crear: entry.exchange.create, convertir: entry.exchange.convert }[option]?.find((each) => each.level === level);
+    if (!choice) return fail(option === 'crear' && !SLOT_COST[level] ? 'Solo se crean espacios de nivel 1 a 5' : 'No puedes hacer eso con tus espacios');
+    if (choice.reason) return fail(choice.reason);
+    const pay = () => trySpendBonus(character.campaign_id, character.id);
+    return option === 'crear'
+      ? {
+        amount: choice.points, pay,
+        apply: () => {
+          createSlot(character, level);
+          say(character, userId, `gasta ${points(choice.points, 'hechiceria')} y crea un espacio de conjuro de nivel ${level}.`);
+        },
+      }
+      : {
+        amount: 0, pay,
+        apply: () => {
+          spendSlot(character.id, level);
+          regainResource(character.id, 'hechiceria', choice.points);
+          say(character, userId, `convierte un espacio de nivel ${level} en ${points(choice.points, 'hechiceria')}.`);
+        },
+      };
+  },
+
+  'recuperacion-arcana': ({ character, entry, slots, userId }) => {
+    if (entry.recover.reason) return fail(entry.recover.reason);
+    const plan = planRecovery(character, slots, entry.recover.budget);
+    if (plan.error) return fail(plan.error);
+    return {
+      pay: () => ({ ok: true }),
+      apply: () => {
+        plan.apply();
+        say(character, userId, `usa Recuperación arcana y recupera ${plan.picks.map(({ level, count }) => `${count} ${count === 1 ? 'espacio' : 'espacios'} de nivel ${level}`).join(', ')}.`);
+      },
+    };
+  },
+
+  'forma-salvaje': ({ character, entry, userId }) => ({
+    pay: () => trySpendAction(character.campaign_id, character.id),
+    apply: () => say(character, userId, `usa ${entry.label} y se convierte en una bestia durante ${Math.floor(character.level / 2)} h como mucho. Sus datos los lleva la mesa.`),
+  }),
 
   inspiracion: ({ character, targetId, userId }) => {
     const found = ally(character, targetId, 60);
@@ -174,31 +218,32 @@ function narrated({ character, amount, userId, text }) {
  *   tablero: con un combate en marcha se usa desde la mesa.
  * @param amount puntos que gasta un recurso con reserva.
  */
-export function useClassResource(userId, { characterId, resource, option = null, amount = 1, targetId = null }) {
+export function useClassResource(userId, { characterId, resource, option = null, amount = 1, targetId = null, level = null, slots = null }) {
   return db.transaction(() => {
     const character = characterRow(characterId);
     const entry = character && resourcesFor(character).find(({ key }) => key === resource);
     if (!entry) return fail('Tu personaje no tiene ese recurso');
     if (!Number.isInteger(amount) || amount < 1 || (amount > 1 && !entry.pool)) return fail('Cantidad no válida');
-    if (!hasUses(entry)) return fail(`Ya has usado ${entry.label}. Vuelve con un descanso ${entry.rest}.`);
+    // Convertir un espacio da puntos: vale con la reserva a cero.
+    if (option !== 'convertir' && !hasUses(entry)) return fail(`Ya has usado ${entry.label}. Vuelve con un descanso ${entry.rest}.`);
 
     let use;
     if (option === 'narrado') {
       if (character.campaign_id && activeCombat(character.campaign_id) && combatantOf(character) && resource !== 'indomable') {
         return fail('Hay un combate en marcha: úsalo desde la mesa');
       }
-      use = narrated({ character, amount, userId, text: resource === 'ki' ? `gasta ${points(amount)}` : `usa ${entry.label}${entry.pool ? ` (${amount})` : ''}` });
+      use = narrated({ character, amount, userId, text: POINTS[resource] ? `gasta ${points(amount, resource)}` : `usa ${entry.label}${entry.pool ? ` (${amount})` : ''}` });
     } else {
       if (!USES[resource]) return fail('Se ofrece solo cuando hace falta');
-      use = USES[resource]({ character, entry, option, amount, targetId, userId });
+      use = USES[resource]({ character, entry, option, amount, targetId, level, slots, userId });
     }
     if (use.error) return use;
     const cost = use.amount ?? 1;
-    if (!hasUses(entry, cost)) return fail(resource === 'imposicion' ? `Solo quedan ${entry.left} PG en tu reserva` : `Solo te quedan ${entry.left}`);
+    if (cost && !hasUses(entry, cost)) return fail(resource === 'imposicion' ? `Solo quedan ${entry.left} PG en tu reserva` : `Solo te quedan ${entry.left}`);
 
     const paid = use.pay();
     if (!paid.ok) return fail(paid.error);
-    spendResource(character.id, resource, cost);
+    if (cost) spendResource(character.id, resource, cost);
     const result = use.apply() ?? {};
     refresh(character);
     return { ok: true, ...result };

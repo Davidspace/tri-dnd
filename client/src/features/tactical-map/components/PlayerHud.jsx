@@ -2,7 +2,7 @@ import StatTooltip from '../../../components/StatTooltip.jsx';
 import { play } from '../../../lib/sfx/index.js';
 import { HOTBAR_KEYS, weaponKey } from '../domain/shortcuts.js';
 import { rangeLabel, targetRangeState } from '../domain/weaponSlots.js';
-import { rageText, resourceReason, usesLabel, usesText } from '../domain/classResources.js';
+import { onHotbar, rageText, resourceReason, usesLabel, usesText } from '../domain/classResources.js';
 import { flurryOnly } from '../domain/attackFlow.js';
 import { boardSpells, usableItems, vitality } from '../domain/hud.js';
 import { HudIcon, ConditionIcon } from '../icons/HudIcon.jsx';
@@ -13,6 +13,7 @@ import './tactical-hud.css';
 
 const SHORT_NAMES = {
   'segundo-aliento': 'Aliento', oleada: 'Oleada', furia: 'Furia', ki: 'Ki', inspiracion: 'Inspirar', canalizar: 'Canalizar', imposicion: 'Manos',
+  hechiceria: 'Hechicería', 'recuperacion-arcana': 'Recuperar', 'forma-salvaje': 'Bestia',
 };
 
 function DeathSaveDots({ saves }) {
@@ -91,7 +92,7 @@ export default function PlayerHud({
     special('destrabarse', 'Destrabar', combatant.stance === 'destrabarse', 'Gasta la acción para moverte sin provocar ataques de oportunidad.'),
     combatant.kind !== 'enemigo' && special('ayudar', 'Ayudar', false, 'Gasta la acción para dar ventaja a un aliado.'),
     // Los usos los lleva la ficha. Indomable no se pulsa: aparece al fallar una salvación.
-    ...(character?.class_resources ?? []).filter(({ key }) => key !== 'indomable').map((entry, index) => {
+    ...(character?.class_resources ?? []).filter((entry) => onHotbar(entry, gated)).map((entry, index) => {
       const raging = entry.key === 'furia' && combatant.raging;
       return {
         key: entry.key, shortcut: HOTBAR_KEYS[`clase-${index + 1}`], label: raging ? 'En furia' : entry.label,

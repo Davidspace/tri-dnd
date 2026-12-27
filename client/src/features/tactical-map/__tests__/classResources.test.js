@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { needsChoice, optionReason, resourceReason, resourceTargets, usesLabel, usesText } from '../domain/classResources.js';
+import { needsChoice, optionReason, resourceReason, resourceTargets, usesLabel, usesText, exchangeReason, onHotbar, recoveredLevels } from '../domain/classResources.js';
 import { flurryOnly, hasAttackLeft } from '../domain/attackFlow.js';
 import { turnControl } from '../domain/turnControl.js';
 import { weaponDamageModifier } from '../../../lib/dnd.js';
@@ -86,4 +86,18 @@ test('lo que concede el DM se suma o se anula con lo de la ficha', () => {
   assert.equal(abilityEdge(kra, 'str', 'x', adv).label, 'x (ventaja: furia, decisión del DM)');
   assert.equal(abilityEdge(kra, 'str', 'x', dis).advantage, 'none');
   assert.equal(abilityEdge(kra, 'dex', 'x', dis).advantage, 'dis');
+});
+
+test('hechicería y recuperación arcana abren su panel y explican por qué no', () => {
+  const sorcery = { key: 'hechiceria', left: 0, max: 5, pool: true, rest: 'largo', options: [], exchange: { create: [], convert: [] } };
+  const fight = { gated: true, act: { allowed: true }, combatant: { bonusUsed: true }, hp: 10, max: 10 };
+  assert.equal(needsChoice(sorcery, {}), true);
+  assert.equal(resourceReason(sorcery, fight), null, 'a cero aún se convierten espacios');
+  assert.match(exchangeReason(fight), /adicional/);
+  assert.equal(exchangeReason({ ...fight, combatant: {} }), null);
+  const recovery = { key: 'recuperacion-arcana', left: 1, max: 1, rest: 'largo', options: [], recover: { budget: 3, slots: [], reason: 'Se usa al terminar un descanso corto.' } };
+  assert.equal(needsChoice(recovery, {}), true);
+  assert.equal(resourceReason(recovery, { gated: false, act: {} }), 'Se usa al terminar un descanso corto.');
+  assert.deepEqual([onHotbar(recovery, true), onHotbar(recovery, false), onHotbar({ key: 'indomable' }, false)], [false, true, false]);
+  assert.equal(recoveredLevels({ 1: 2, 3: 1 }), 5);
 });

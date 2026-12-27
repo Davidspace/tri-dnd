@@ -17,13 +17,15 @@ export function slotState(character) {
   if (character.kind === 'boss') return null;
   const progression = classLevel(character.class_index, character.level);
   if (!progression?.spellSlots.length) return null;
-  const spent = spellsOf(character).slotsUsed ?? {};
+  const { slotsUsed: spent = {}, slotsExtra: extra = {} } = spellsOf(character);
   const usedAt = (level) => Math.max(0, Math.trunc(Number(spent[level])) || 0);
   const warlock = character.class_index === 'warlock';
   const slots = [];
-  progression.spellSlots.forEach((total, index) => {
-    if (!(total > 0)) return;
+  progression.spellSlots.forEach((own, index) => {
     const level = index + 1;
+    // Los que un hechicero crea con sus puntos duran hasta el descanso largo.
+    const total = own + (Number(extra[level]) || 0);
+    if (!(total > 0)) return;
     // Al subir de nivel el pacto cambia de espacio, pero no se rellena.
     const used = warlock ? [1, 2, 3, 4, 5].reduce((sum, each) => sum + usedAt(each), 0) : usedAt(level);
     slots.push({ level, total, used: Math.min(total, used), ...(warlock && { kind: 'pacto' }) });
@@ -94,6 +96,42 @@ export function adjustSlots(character, level, used) {
   if (!Number.isInteger(used) || used < 0 || used > slot.total) return { error: `Los gastados van de 0 a ${slot.total}` };
   writeUsed(character, slot, used);
   return { ...slot, used, before: slot.used };
+}
+
+/** Crea un espacio con puntos de hechicería: llena uno gastado o añade otro. */
+export function createSlot(character, level) {
+  const slot = slotAt(character, level);
+  if (slot?.used) return writeUsed(character, slot, slot.used - 1);
+  const spells = spellsOf(character);
+  const slotsExtra = { ...spells.slotsExtra, [level]: (Number(spells.slotsExtra?.[level]) || 0) + 1 };
+  db.prepare("UPDATE characters SET spells = ?, updated_at = datetime('now') WHERE id = ?")
+    .run(JSON.stringify({ ...spells, slotsExtra }), character.id);
+}
+
+/**
+ * Recuperación arcana: `wanted` dice cuántos espacios de cada nivel. Comprueba
+ * todo antes de tocar nada. Devuelve `{ error }` o `{ apply }`.
+ */
+export function planRecovery(character, wanted, budget) {
+  const picks = Object.entries(wanted && typeof wanted === 'object' ? wanted : {})
+    .map(([level, count]) => ({ level: Number(level), count })).filter(({ count }) => count !== 0);
+  if (!picks.length) return { error: 'Elige qué espacios recuperas' };
+  for (const { level, count } of picks) {
+    if (!Number.isInteger(level) || level < 1 || !Number.isInteger(count) || count < 0) return { error: 'Selección no válida' };
+    if (level > 5) return { error: 'No puedes recuperar espacios de nivel 6 o más' };
+    if (count > (slotAt(character, level)?.used ?? 0)) return { error: `No tienes tantos espacios gastados de nivel ${level}` };
+  }
+  if (picks.reduce((sum, { level, count }) => sum + level * count, 0) > budget) return { error: `Los espacios pueden sumar ${budget} niveles como mucho` };
+  return {
+    picks,
+    apply: () => {
+      for (const { level, count } of picks) {
+        const fresh = db.prepare('SELECT * FROM characters WHERE id = ?').get(character.id);
+        const slot = slotAt(fresh, level);
+        writeUsed(fresh, slot, slot.used - count);
+      }
+    },
+  };
 }
 
 /** Devuelve los espacios de pacto. Falso si no había ninguno gastado. */

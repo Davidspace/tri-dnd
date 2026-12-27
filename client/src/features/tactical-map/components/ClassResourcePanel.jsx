@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import AmountStepper from '../../../components/AmountStepper.jsx';
-import { optionReason, rageText, resourceTargets, usesText } from '../domain/classResources.js';
+import SlotExchange from '../../../components/SlotExchange.jsx';
+import { exchangeReason, optionReason, rageText, resourceTargets, usesText } from '../domain/classResources.js';
 
 const ROW = 'flex w-full items-center justify-between gap-2 rounded-sm border border-bone/20 px-2 py-1.5 text-left text-sm hover:border-gold/60 hover:bg-gold/10 disabled:opacity-60';
 
@@ -11,6 +12,8 @@ export default function ClassResourcePanel({ entry, context, combatants, charact
   const [busy, setBusy] = useState(false);
   const targets = resourceTargets(entry, combatants, characterId);
   const raging = entry.key === 'furia';
+  // Los que además se gastan sueltos en rasgos que narra la mesa
+  const loose = { ki: ['Puntos de ki', 'golpe aturdidor y técnicas de tu tradición'], hechiceria: ['Puntos de hechicería', 'Metamagia'] }[entry.key];
 
   async function use(choice) {
     setBusy(true);
@@ -36,6 +39,8 @@ export default function ClassResourcePanel({ entry, context, combatants, charact
 
       {raging && <button type="button" disabled={busy} className={ROW} onClick={() => use({ option: 'terminar' })}>Dejar la furia</button>}
 
+      <SlotExchange entry={entry} busy={busy} blocked={exchangeReason(context)} onUse={use} />
+
       <ul className="space-y-1">
         {entry.options.map((option) => {
           const reason = optionReason(entry, option, context);
@@ -53,14 +58,14 @@ export default function ClassResourcePanel({ entry, context, combatants, charact
         })}
       </ul>
 
-      {entry.pool && (
+      {entry.pool && entry.left > 0 && (
         <div className="mt-3 flex flex-wrap items-center gap-2 text-sm">
-          <span>{entry.key === 'ki' ? 'Otro uso' : 'PG que devuelves'}</span>
-          <AmountStepper value={amount} max={entry.left} onChange={setAmount} label={entry.key === 'ki' ? 'Puntos de ki' : 'Puntos de golpe'} />
-          {entry.key === 'ki' && (
+          <span>{loose ? 'Otro uso' : 'PG que devuelves'}</span>
+          <AmountStepper value={amount} max={entry.left} onChange={setAmount} label={loose?.[0] ?? 'Puntos de golpe'} />
+          {loose && (
             <button type="button" disabled={busy} className="rounded-sm border border-gold/50 px-3 hover:bg-gold/10" onClick={() => use({ amount })}>Gastar</button>
           )}
-          {entry.key === 'ki' && <p className="w-full text-xs text-bone/75">Para golpe aturdidor y técnicas de tu tradición. El efecto lo resuelve el DM.</p>}
+          {loose && <p className="w-full text-xs text-bone/75">Para {loose[1]}. El efecto lo resuelve el DM.</p>}
         </div>
       )}
 
