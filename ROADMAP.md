@@ -1,5 +1,12 @@
 # Hoja de ruta de TriDnD
 
+## Mesa fiable, niveles y conjuros · 27-dic-2026 (sin desplegar)
+
+- [x] Mesa: un reinicio no pierde ni repite jugadas a medias ([#154](https://github.com/vlljuan99/tri-dnd/issues/154)), la muerte de un PJ se conserva fuera del combate ([#84](https://github.com/vlljuan99/tri-dnd/issues/84)), registro por rondas con el desglose del daño ([#87](https://github.com/vlljuan99/tri-dnd/issues/87)) y aviso de quien actúa fuera de turno sin delatar a los ocultos ([#86](https://github.com/vlljuan99/tri-dnd/issues/86)).
+- [x] Subida de nivel por hitos ([#21](https://github.com/vlljuan99/tri-dnd/issues/21)). El servidor fija el dado de PG y guarda el borrador, que no toca la ficha hasta confirmar. Asistente por pasos con antes y después, motivo del hito y progreso del grupo para el DM, historial con correcciones que aprueba el DM y simulación hasta el nivel 20. Se guarda la subclase elegida; sus rasgos los sigue llevando la mesa.
+- [x] Los PJ se crean siempre a nivel 1 y suben hasta el nivel de su mesa con las mismas decisiones que quien llegó jugando, o de golpe con lo recomendado ([#71](https://github.com/vlljuan99/tri-dnd/issues/71)). Los PG iniciales todavía los calcula el asistente ([#62](https://github.com/vlljuan99/tri-dnd/issues/62)).
+- [x] El libro de conjuros se filtra por alcance, duración, ritual, preparación y concentración, y cambiar de concentración pide confirmación antes de gastar el espacio ([#45](https://github.com/vlljuan99/tri-dnd/issues/45)).
+
 ## Dragón primordial · 17-dic-2026
 
 - [x] [Primera entrega visual #174](https://github.com/vlljuan99/tri-dnd/issues/174). Figura articulada de obsidiana y magma, exposición en el Salón y tres escalas locales de tablero. [Capturas, instrucciones y mediciones](docs/MINIATURA-3D.md).
