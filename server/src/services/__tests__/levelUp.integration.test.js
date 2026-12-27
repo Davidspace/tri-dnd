@@ -112,7 +112,7 @@ test('el borrador se retoma desde otra sesión y explica lo que ya no vale', { t
   const later = (await as.player('GET', url)).body.state;
   assert.equal(later.choices.subclass.name, 'Evocación');
   assert.deepEqual(later.choices.spells, ['s1-1', 's1-2']);
-  assert.deepEqual(later.subclassFeatures.map(({ name }) => name), ['Esculpir conjuros']);
+  assert.deepEqual(later.features.map(({ name }) => name), ['Esculpir conjuros']);
   assert.deepEqual(later.discarded, []);
 
   // Mientras tanto aprende uno de ellos por otro camino.

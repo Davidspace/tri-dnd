@@ -14,6 +14,7 @@ import {
   splitMessageReferences,
 } from '../../../lib/chatReferences.js';
 import { damageBreakdown, groupByRound } from '../domain/combatLog.js';
+import GroupLevel from '../../../components/level-up/GroupLevel.jsx';
 import BestiaryJournalPanel from './BestiaryJournalPanel.jsx';
 import './tactical-hud.css';
 
@@ -416,7 +417,8 @@ export default function GameDrawer({ campaignId, isDm, userId, onClose }) {
       )}
 
       {tab === 'mesa' && (
-        <ul className="space-y-2 overflow-y-auto p-4">
+        <div className="min-h-0 flex-1 overflow-y-auto p-4">
+        <ul className="mb-6 space-y-2">
           {room.online.map((member) => (
             <li key={member.id} className="tactical-journal-member flex items-center gap-2 text-sm">
               <span className="h-2 w-2 rounded-full bg-moss" />
@@ -425,6 +427,8 @@ export default function GameDrawer({ campaignId, isDm, userId, onClose }) {
             </li>
           ))}
         </ul>
+        <GroupLevel campaignId={campaignId} isDm={isDm} />
+        </div>
       )}
 
       {tab === 'bestiario' && (

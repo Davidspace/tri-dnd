@@ -224,9 +224,9 @@ export const useRoom = create((set, get) => ({
       });
     });
     socket.on('bestiario:actualizado', () => set((state) => ({ bestiaryVersion: state.bestiaryVersion + 1 })));
-    socket.on('campana:nivel', ({ grantedLevel }) =>
-      set((state) => ({ grantedLevel, grantedLevelVersion: state.grantedLevelVersion + 1 }))
-    );
+    // Un hito concedido en plena tirada espera a que el dado caiga.
+    socket.on('campana:nivel', ({ grantedLevel }) => afterDice(get().campaignId, () =>
+      set((state) => ({ grantedLevel, grantedLevelVersion: state.grantedLevelVersion + 1 }))));
     socket.on('personaje:recursos', ({ characterId }) => set(({ resourceVersions: versions }) => ({
       resourceVersions: { ...versions, [characterId]: (versions[characterId] ?? 0) + 1 },
     })));

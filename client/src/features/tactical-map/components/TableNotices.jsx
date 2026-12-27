@@ -30,6 +30,9 @@ export function LevelUpNotice({ characterId }) {
   const [sheet, setSheet] = useState(null);
   const [open, setOpen] = useState(false);
   const [reload, setReload] = useState(0);
+  // «Luego» encoge el aviso, no lo quita: sigue ahí hasta completar el nivel.
+  const laterKey = `tridnd:nivel-luego:${characterId}`;
+  const [later, setLater] = useState(() => { try { return Number(localStorage.getItem(laterKey)) || 0; } catch { return 0; } });
 
   useEffect(() => {
     let cancelled = false;
@@ -40,25 +43,35 @@ export function LevelUpNotice({ characterId }) {
   }, [characterId, version, reload]);
 
   const leveling = sheet?.leveling;
-  if (!leveling?.canLevelUp || !leveling.preview) return null;
+  // Al confirmar el último nivel la mesa refresca la ficha y el aviso se va,
+  // pero la ventana abierta se queda hasta que se cierre.
+  if (!leveling?.preview && !open) return null;
+  const { grantedLevel, preview } = leveling;
+  const close = () => { setOpen(false); setReload((n) => n + 1); };
+  const postpone = () => {
+    setLater(grantedLevel);
+    try { localStorage.setItem(laterKey, String(grantedLevel)); } catch { /* Solo en esta visita. */ }
+  };
+  const action = preview && (preview.draft ? `Seguir con el nivel ${preview.toLevel}` : `Subir al nivel ${preview.toLevel}`);
   return (
     <>
-      <div role="status" className={bar}>
-        <span>
-          {sheet.character.name} es de nivel {sheet.character.level} y esta partida llega al {leveling.grantedLevel}. Sube antes de empezar a pelear.
-        </span>
-        <button type="button" className={primary} onClick={() => setOpen(true)}>Subir al nivel {leveling.preview.toLevel}</button>
-      </div>
-      {open && (
-        <LevelUpDialog
-          key={leveling.preview.toLevel}
-          characterId={characterId}
-          character={sheet.character}
-          preview={leveling.preview}
-          onClose={() => setOpen(false)}
-          onDone={() => { setOpen(false); setReload((n) => n + 1); }}
-        />
-      )}
+      {preview && (later >= grantedLevel ? (
+        <div className="flex justify-end border-b border-gold/20 bg-night-900 px-4 py-1">
+          <button type="button" onClick={() => setOpen(true)} className="min-h-9 px-2 text-sm text-gold underline underline-offset-4">{action}</button>
+        </div>
+      ) : (
+        <div role="status" className={bar}>
+          <span>
+            {sheet.character.name} puede subir al nivel {preview.toLevel}{grantedLevel > preview.toLevel && `, y después hasta el ${grantedLevel}`}.
+            {preview.reason && ` ${preview.reason}.`}
+          </span>
+          <span className="flex gap-2">
+            <button type="button" className="min-h-9 rounded-sm border border-bone/25 px-3 text-sm text-bone/80 hover:bg-bone/5" onClick={postpone}>Luego</button>
+            <button type="button" className={primary} onClick={() => setOpen(true)}>{action}</button>
+          </span>
+        </div>
+      ))}
+      {open && <LevelUpDialog characterId={characterId} character={sheet.character} onClose={close} onDone={close} />}
     </>
   );
 }

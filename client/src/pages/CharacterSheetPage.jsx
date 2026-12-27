@@ -34,6 +34,7 @@ import { canStartSheetTutorial, TUTORIAL_SEEN_KEY } from '../lib/sheetTutorial.j
 import CharacterAvatarPanel from '../components/CharacterAvatarPanel.jsx';
 import CustomSections from '../components/CustomSections.jsx';
 import LevelUpDialog from '../components/LevelUpDialog.jsx';
+import LevelJourney from '../components/level-up/LevelJourney.jsx';
 import { resolveCharacterReturn } from '../lib/characterReturn.js';
 import { srdCampaignPath } from '../lib/srdCampaign.js';
 import {
@@ -1033,6 +1034,7 @@ export default function CharacterSheetPage() {
                           : 'Sin campaña no hay quien conceda niveles.'}
                       </span>
                     )}
+                    {editable && char.status === 'complete' && <LevelJourney characterId={id} character={char} history={leveling?.history} />}
                   </div>
                 )}
                 <label className="flex flex-col gap-1 sm:col-span-2">
@@ -1127,12 +1129,11 @@ export default function CharacterSheetPage() {
         />
       )}
 
-      {levelUpOpen && leveling?.preview && (
+      {levelUpOpen && (
         <LevelUpDialog
           characterId={id}
           character={char}
-          preview={leveling.preview}
-          onClose={() => setLevelUpOpen(false)}
+          onClose={() => { setLevelUpOpen(false); reload(); }}
           onDone={() => {
             setLevelUpOpen(false);
             // La subida la aplica el servidor entera (PG, características,

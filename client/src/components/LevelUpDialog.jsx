@@ -1,212 +1,213 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from '../api.js';
-import { ABILITIES, abilityModifier, formatModifier, proficiencyBonus } from '../lib/dnd.js';
-import { rollDie } from '../lib/dice.js';
+import { levelSteps, missingIn, recommendedChoices } from '../lib/levelUp.js';
+import LevelChanges from './level-up/LevelChanges.jsx';
+import { AbilityChoice, HitPointChoice, SpellChoice, SubclassChoice } from './level-up/LevelChoices.jsx';
+import Modal from './level-up/Modal.jsx';
+import './level-up/level-up.css';
+
+const COMPACT = 'tridnd:nivel-compacto';
+const remembered = () => { try { return localStorage.getItem(COMPACT) === '1'; } catch { return false; } };
 
 /**
- * Mini-asistente de subida de nivel (Fase D). Enseña ANTES de confirmar todo
- * lo que cambia — PG por los dos caminos, rasgos nuevos, mejora de
- * característica y espacios de conjuro— y manda una sola petición al
- * servidor, que es quien aplica las reglas de verdad.
- *
- * El nivel ya lo ha concedido el DM: aquí solo se completa.
+ * Subida de nivel guiada (épica #21). Cada decisión se guarda en el servidor
+ * al momento y no toca la ficha hasta confirmar: se puede cerrar a mitad y
+ * seguir desde otro dispositivo. Al confirmar enseña qué ha cambiado.
  */
-export default function LevelUpDialog({ characterId, character, preview, onDone, onClose }) {
-  const [method, setMethod] = useState('fijo');
-  const [roll, setRoll] = useState(null);
-  const [increases, setIncreases] = useState({});
+export default function LevelUpDialog({ characterId, character: initial, onDone, onClose }) {
+  const [character, setCharacter] = useState(initial);
+  const [state, setState] = useState(null);
+  const [stepId, setStepId] = useState('pg');
+  const [compact, setCompact] = useState(remembered);
+  const [gained, setGained] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const updated = useRef(null);
+  const headingRef = useRef(null);
+  const url = `/characters/${characterId}`;
 
-  const gains = preview.progression;
-  const offersImprovement = Boolean(gains?.abilityScoreImprovement);
-  const pointsSpent = Object.values(increases).reduce((sum, n) => sum + n, 0);
-  const profBefore = proficiencyBonus(preview.fromLevel);
-  const profAfter = proficiencyBonus(preview.toLevel);
-
-  // La CON de la mejora cuenta ya para los PG de este mismo nivel, igual que
-  // en el servidor.
-  const conMod = abilityModifier((character.abilities?.con ?? 10) + (increases.con ?? 0));
-  const hpFixed = Math.max(1, Math.floor(preview.hitDie / 2) + 1 + conMod);
-  const hpFromRoll = roll == null ? null : Math.max(1, roll + conMod);
-
-  function tirar() {
-    setRoll(rollDie(preview.hitDie));
-  }
-
-  function toggleAbility(key, value) {
-    setIncreases((current) => {
-      const next = { ...current };
-      if (value <= 0) delete next[key];
-      else next[key] = value;
-      return next;
-    });
-  }
-
-  async function confirmar() {
+  const run = useCallback(async (task) => {
     setBusy(true);
     setError('');
     try {
-      const { character: updated } = await api(`/characters/${characterId}/subir-nivel`, {
-        method: 'POST',
-        body: {
-          hpMethod: method,
-          hpRoll: method === 'tirada' ? roll : null,
-          abilityIncreases: offersImprovement ? increases : null,
-        },
-      });
-      onDone?.(updated);
-    } catch (e) {
-      setError(e.message || 'No se pudo subir de nivel.');
+      return await task();
+    } catch (cause) {
+      setError(cause.message || 'No se pudo guardar.');
+      return null;
+    } finally {
       setBusy(false);
     }
+  }, []);
+
+  const load = useCallback(() => run(async () => {
+    const response = await api(`${url}/subida`);
+    setState(response.state);
+    setStepId('pg');
+  }), [run, url]);
+  useEffect(() => { load(); }, [load]);
+
+  // Al cambiar de paso el foco va a su título, no se queda en un botón que ya no está.
+  const moved = useRef(false);
+  useEffect(() => { if (moved.current) headingRef.current?.focus(); moved.current = false; }, [stepId, gained]);
+  const go = (id) => { moved.current = true; setStepId(id); };
+
+  const change = (patch) => {
+    if (busy) return;
+    run(async () => setState((await api(`${url}/subida`, { method: 'PUT', body: { toLevel: state.toLevel, ...patch } })).state));
+  };
+  const roll = () => run(async () => setState((await api(`${url}/subida/dado`, { method: 'POST', body: { toLevel: state.toLevel } })).state));
+
+  async function finish(toLevel) {
+    const response = await api(`${url}/subir-nivel`, { method: 'POST', body: { toLevel } });
+    updated.current = response.character;
+    setCharacter(response.character);
+    return response;
+  }
+  const confirm = () => run(async () => {
+    const response = await finish(state.toLevel);
+    moved.current = true;
+    setGained(response.gained);
+  });
+  const recommend = () => change(recommendedChoices(state, character));
+
+  // Quien entra en una mesa avanzada puede hacer de golpe los niveles que le faltan.
+  const recommendAll = () => run(async () => {
+    let current = state;
+    let sheet = character;
+    const start = sheet.level;
+    const granted = state.grantedLevel;
+    let last;
+    while (current) {
+      await api(`${url}/subida`, { method: 'PUT', body: recommendedChoices(current, sheet) });
+      last = await finish(current.toLevel);
+      sheet = last.character;
+      current = sheet.level < granted ? (await api(`${url}/subida`)).state : null;
+    }
+    moved.current = true;
+    setGained({ ...last.gained, fromLevel: start, changes: [], features: [], bulk: true });
+  });
+
+  function close() {
+    if (busy) return;
+    if (updated.current) onDone?.(updated.current);
+    else onClose();
   }
 
-  const faltanPuntos = offersImprovement && pointsSpent < 2;
-  const faltaTirada = method === 'tirada' && roll == null;
+  function toggleCompact() {
+    setCompact((value) => {
+      try { localStorage.setItem(COMPACT, value ? '0' : '1'); } catch { /* Solo esta vez. */ }
+      return !value;
+    });
+  }
+
+  if (gained) {
+    const more = character.level < (state?.grantedLevel ?? 0);
+    return (
+      <Modal label={`Nivel ${gained.toLevel} completado`} onClose={close}>
+        <header className="level-celebration">
+          <span aria-hidden="true">{gained.toLevel}</span>
+          <h2 ref={headingRef} tabIndex={-1}>{character.name} llega al nivel {gained.toLevel}</h2>
+          <p>{gained.bulk ? `Has completado ${gained.toLevel - gained.fromLevel} niveles con lo recomendado. Puedes repasarlos en tu historial.` : `Ganas ${gained.hpGained} PG.`}</p>
+        </header>
+        <div className="level-body">
+          {!gained.bulk && <LevelChanges changes={gained.changes} />}
+          <FeatureList features={gained.features} />
+          {error && <p role="alert" className="level-error">{error}</p>}
+        </div>
+        <footer className="level-footer">
+          {more && <button type="button" disabled={busy} onClick={() => { setGained(null); setState(null); load(); }}>Seguir con el nivel {character.level + 1}</button>}
+          <button type="button" className="is-primary" disabled={busy} onClick={close}>Listo</button>
+        </footer>
+      </Modal>
+    );
+  }
+
+  if (!state) {
+    return (
+      <Modal label="Subir de nivel" onClose={close}>
+        <div className="level-body">{error ? <p role="alert" className="level-error">{error}</p> : <p role="status">Preparando tu nivel…</p>}</div>
+        <footer className="level-footer"><button type="button" onClick={close}>Cerrar</button></footer>
+      </Modal>
+    );
+  }
+
+  const steps = levelSteps(state);
+  const position = Math.max(0, steps.findIndex(({ id }) => id === stepId));
+  const step = steps[position];
+  const views = {
+    pg: <HitPointChoice state={state} onChange={change} onRoll={roll} />,
+    caracteristicas: <AbilityChoice state={state} abilities={character.abilities} onChange={change} />,
+    subclase: <SubclassChoice state={state} onChange={change} />,
+    conjuros: state.options.spells && <SpellChoice state={state} onChange={change} />,
+    resumen: (
+      <section className="level-choice">
+        <h3>Qué cambia</h3>
+        <LevelChanges changes={state.changes} />
+        <FeatureList features={state.features} />
+      </section>
+    ),
+  };
+  const pending = state.grantedLevel - state.fromLevel;
+  const last = compact || position === steps.length - 1;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-night-950/80 p-4">
-      <div className="max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-sm border border-gold/40 bg-night-900 p-4 text-bone shadow-2xl">
-        <div className="mb-3 flex items-baseline justify-between gap-2">
-          <h2 className="font-display text-lg tracking-wide text-gold">
-            Subir al nivel {preview.toLevel}
-          </h2>
-          <button onClick={onClose} aria-label="Cerrar" className="px-1 text-bone/60 hover:text-bone">
-            ✕
-          </button>
+    <Modal label={`Subir al nivel ${state.toLevel}`} onClose={close}>
+      <header className="level-header">
+        <div>
+          <h2 ref={headingRef} tabIndex={-1}>Subir al nivel {state.toLevel}</h2>
+          {state.reason && <p>{state.reason}</p>}
         </div>
-
-        <section className="mb-3 rounded-sm border border-bone/10 bg-night-950/60 p-3">
-          <p className="mb-2 text-xs uppercase tracking-wider text-bone/50">Puntos de golpe</p>
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={() => setMethod('fijo')}
-              className={`rounded-sm border px-3 py-1.5 text-sm ${
-                method === 'fijo' ? 'border-gold/60 bg-gold/10 text-gold' : 'border-bone/20 text-bone/80'
-              }`}
-            >
-              Valor fijo · +{hpFixed}
-            </button>
-            <button
-              onClick={() => setMethod('tirada')}
-              className={`rounded-sm border px-3 py-1.5 text-sm ${
-                method === 'tirada' ? 'border-gold/60 bg-gold/10 text-gold' : 'border-bone/20 text-bone/80'
-              }`}
-            >
-              Tirar 1d{preview.hitDie}
-            </button>
-            {method === 'tirada' && (
-              <button
-                onClick={tirar}
-                disabled={busy}
-                className="rounded-sm border border-bone/30 px-3 py-1.5 text-sm text-bone/90 hover:bg-bone/10"
-              >
-                {roll == null ? 'Tirar el dado' : `Sacaste ${roll} → +${hpFromRoll}`}
-              </button>
-            )}
+        <button type="button" onClick={toggleCompact} aria-pressed={compact}>Todo a la vez</button>
+        <button type="button" onClick={close} aria-label="Cerrar y seguir luego">✕</button>
+      </header>
+      {!compact && steps.length > 2 && (
+        <ol className="level-steps" aria-label="Pasos">
+          {steps.map(({ id, label }) => (
+            <li key={id}>
+              <button type="button" aria-current={id === step.id ? 'step' : undefined} data-missing={missingIn(state, id).length > 0 || undefined} onClick={() => go(id)}>{label}</button>
+            </li>
+          ))}
+        </ol>
+      )}
+      <div className="level-body" aria-busy={busy}>
+        {state.discarded.length > 0 && (
+          <div role="status" className="level-notice">
+            <strong>Algo de lo que habías elegido ya no vale:</strong>
+            <ul>{state.discarded.map((text) => <li key={text}>{text}</li>)}</ul>
           </div>
-          <p className="mt-1.5 text-[0.7rem] text-bone/50">
-            Se suma tu modificador de CON ({formatModifier(conMod)}) y nunca baja de 1 PG.
-          </p>
-        </section>
-
-        {offersImprovement && (
-          <section className="mb-3 rounded-sm border border-gold/20 bg-night-950/60 p-3">
-            <p className="mb-1 text-xs uppercase tracking-wider text-bone/50">
-              Mejora de característica · te quedan {2 - pointsSpent} puntos
-            </p>
-            <div className="grid grid-cols-3 gap-2">
-              {ABILITIES.map(({ key, short: label, name }) => {
-                const value = increases[key] ?? 0;
-                const base = character.abilities?.[key] ?? 10;
-                const topeAlcanzado = base + value >= 20;
-                return (
-                  <div key={key} className="rounded-sm border border-bone/10 px-2 py-1.5 text-center">
-                    <p className="text-xs uppercase tracking-wider text-bone/60">{label}</p>
-                    <p className="font-mono text-sm">
-                      {base}
-                      {value > 0 && <span className="text-gold"> +{value}</span>}
-                    </p>
-                    <div className="mt-1 flex justify-center gap-1">
-                      <button
-                        onClick={() => toggleAbility(key, value - 1)}
-                        disabled={value === 0}
-                        className="h-6 w-6 rounded-sm border border-bone/20 text-xs disabled:opacity-30"
-                        aria-label={`Quitar punto de ${name}`}
-                      >
-                        −
-                      </button>
-                      <button
-                        onClick={() => toggleAbility(key, value + 1)}
-                        disabled={pointsSpent >= 2 || value >= 2 || topeAlcanzado}
-                        className="h-6 w-6 rounded-sm border border-bone/20 text-xs disabled:opacity-30"
-                        aria-label={`Subir ${name}`}
-                      >
-                        +
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-            <p className="mt-1.5 text-[0.7rem] text-bone/50">
-              Dos puntos a repartir, ninguna característica pasa de 20. Las dotes quedan fuera por ahora.
-            </p>
-          </section>
         )}
-
-        {gains?.features?.length > 0 && (
-          <section className="mb-3 rounded-sm border border-bone/10 bg-night-950/60 p-3">
-            <p className="mb-1 text-xs uppercase tracking-wider text-bone/50">Rasgos nuevos</p>
-            <ul className="space-y-1 text-sm text-bone/85">
-              {gains.features.map((feature) => (
-                <li key={feature.index}>
-                  {feature.name}
-                  {!feature.translated && <span className="ml-1.5 text-[0.65rem] text-bone/40">EN</span>}
-                </li>
-              ))}
-            </ul>
-            <p className="mt-1.5 text-[0.7rem] text-bone/50">
-              Los rasgos narrativos los lleva la mesa: quedan anotados en tu ficha, no se automatizan.
-            </p>
-          </section>
-        )}
-
-        {gains?.newSpellSlots?.some((n) => n > 0) && (
-          <section className="mb-3 rounded-sm border border-bone/10 bg-night-950/60 p-3">
-            <p className="mb-1 text-xs uppercase tracking-wider text-bone/50">Espacios de conjuro</p>
-            <p className="text-sm text-bone/85">
-              {gains.spellSlots
-                .map((slots, i) => (slots > 0 ? `nivel ${i + 1}: ${slots}` : null))
-                .filter(Boolean)
-                .join(' · ')}
-            </p>
-          </section>
-        )}
-
-        {profAfter !== profBefore && (
-          <p className="mb-3 text-sm text-gold/80">
-            Tu bonificador de competencia sube a {formatModifier(profAfter)}.
-          </p>
-        )}
-
-        {error && <p className="mb-2 text-xs text-blood">{error}</p>}
-
-        <div className="flex justify-end gap-2">
-          <button onClick={onClose} className="rounded-sm border border-bone/20 px-3 py-1.5 text-sm text-bone/80">
-            Cancelar
-          </button>
-          <button
-            onClick={confirmar}
-            disabled={busy || faltanPuntos || faltaTirada}
-            className="rounded-sm bg-gold px-4 py-1.5 font-display text-sm tracking-wide text-night-950 disabled:opacity-40"
-            title={faltanPuntos ? 'Reparte los dos puntos de la mejora' : faltaTirada ? 'Tira el dado de golpe' : ''}
-          >
-            {busy ? 'Subiendo…' : `Confirmar nivel ${preview.toLevel}`}
-          </button>
+        {compact ? steps.map(({ id }) => <div key={id}>{views[id]}</div>) : views[step.id]}
+        <div className="level-suggest">
+          <button type="button" disabled={busy} onClick={recommend}>Elegir lo recomendado</button>
+          {pending > 1 && <button type="button" disabled={busy} onClick={recommendAll}>Completar los {pending} niveles con lo recomendado</button>}
         </div>
       </div>
-    </div>
+      <footer className="level-footer">
+        <p role={error ? 'alert' : 'status'} className={error ? 'level-error' : 'level-hint'}>
+          {error || (last && state.missing.length ? `${state.missing.map(({ text }) => text).join('. ')}.` : 'Tu ficha no cambia hasta que confirmes. Puedes cerrar y seguir luego.')}
+        </p>
+        {!compact && position > 0 && <button type="button" onClick={() => go(steps[position - 1].id)}>Atrás</button>}
+        {last
+          ? <button type="button" className="is-primary" disabled={busy || state.missing.length > 0} onClick={confirm}>{busy ? 'Guardando…' : `Confirmar nivel ${state.toLevel}`}</button>
+          : <button type="button" className="is-primary" onClick={() => go(steps[position + 1].id)}>Siguiente</button>}
+      </footer>
+    </Modal>
+  );
+}
+
+function FeatureList({ features }) {
+  if (!features?.length) return null;
+  return (
+    <section className="level-features">
+      <h4>Rasgos nuevos</h4>
+      <ul>
+        {features.map((feature) => (
+          <li key={feature.index}>
+            {feature.desc ? <details><summary>{feature.name}</summary><p>{feature.desc}</p></details> : feature.name}
+            {!feature.translated && <small> EN</small>}
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }

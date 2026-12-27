@@ -73,6 +73,12 @@ export function levelUpPreview(character) {
   };
 }
 
+// Los rasgos de la clase y los de la subclase elegida, no los de las demás.
+function newFeatures({ gains, next }) {
+  const own = JSON.parse(next.subclass || 'null')?.index;
+  return [...(gains?.features ?? []), ...(gains?.subclassFeatures ?? []).filter(({ subclass }) => subclass === own)];
+}
+
 /** Todo lo que necesita el asistente: opciones legales, borrador y antes/después. */
 export function levelUpState(character) {
   const roll = rollFor(character);
@@ -88,8 +94,7 @@ export function levelUpState(character) {
     choices: plan.clean,
     options: plan.options,
     spellsLeft: plan.spellsLeft,
-    features: plan.gains?.features ?? [],
-    subclassFeatures: (plan.gains?.subclassFeatures ?? []).filter(({ subclass }) => subclass === JSON.parse(plan.next.subclass || 'null')?.index),
+    features: newFeatures(plan),
     changes: compareCharacters(character, plan.next),
     missing: plan.missing,
     // Lo que el borrador guardaba y ya no vale, con su porqué.
@@ -201,7 +206,7 @@ export function levelUpCharacter(characterId, { toLevel } = {}) {
         hpGained: plan.hp.gain,
         hpMax: plan.next.hp_max,
         ...decisions,
-        features: plan.gains?.features ?? [],
+        features: newFeatures(plan),
         changes,
       },
     };

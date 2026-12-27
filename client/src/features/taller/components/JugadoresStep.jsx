@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { api } from '../../../api.js';
 import ConfirmationDialog from '../../../components/ConfirmationDialog.jsx';
+import GroupLevel from '../../../components/level-up/GroupLevel.jsx';
 import StepShell from './StepShell.jsx';
 
 // Paso 7 — Jugadores: el código de invitación y el estado del grupo. Los
@@ -25,20 +26,6 @@ export default function JugadoresStep({ progress }) {
     } catch {
       // El portapapeles puede no estar disponible (http, permisos); el código
       // queda visible para copiarlo a mano.
-    }
-  }
-
-  async function grantLevel() {
-    setBusy(true);
-    setError('');
-    try {
-      const { grantedLevel } = await api(`/campaigns/${campaign.id}/nivel`, { method: 'POST' });
-      setCampaign((current) => ({ ...current, grantedLevel }));
-      await refreshOverview?.();
-    } catch (e) {
-      setError(e.message || 'No se pudo conceder el nivel.');
-    } finally {
-      setBusy(false);
     }
   }
 
@@ -119,28 +106,17 @@ export default function JugadoresStep({ progress }) {
           no toca ninguna ficha — cada jugador completa su subida cuando
           quiera— y quien esté en la mesa lo ve sin recargar. */}
       <section className="mt-6 rounded-md border border-gold/20 bg-night-900/70 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <p className="text-xs uppercase tracking-wider text-bone/50">Nivel del grupo</p>
-            <p className="mt-1 font-display text-2xl text-gold">{campaign.grantedLevel ?? 1}</p>
-            <p className="mt-1 text-xs text-bone/45">
-              Los personajes nuevos entran de nivel {campaign.startingLevel ?? 1}. Por milestone: sin XP.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={grantLevel}
-            disabled={busy || (campaign.grantedLevel ?? 1) >= 20}
-            className="rounded-sm bg-gold px-4 py-2 font-display text-sm tracking-wide text-night-950 hover:bg-gold/90 disabled:opacity-40"
-          >
-            {(campaign.grantedLevel ?? 1) >= 20
-              ? 'Nivel máximo alcanzado'
-              : `Conceder nivel ${(campaign.grantedLevel ?? 1) + 1}`}
-          </button>
-        </div>
-        {playerCharacters.some((character) => character.level < (campaign.grantedLevel ?? 1)) && (
-          <p className="mt-3 text-xs text-ochre">
-            Hay fichas pendientes de subir: cada jugador lo hace desde su hoja de personaje.
+        <GroupLevel
+          campaignId={campaign.id}
+          isDm
+          onGranted={(grantedLevel) => {
+            setCampaign((current) => ({ ...current, grantedLevel }));
+            refreshOverview?.();
+          }}
+        />
+        {(campaign.startingLevel ?? 1) > 1 && (
+          <p className="mt-3 text-xs text-bone/60">
+            Los personajes nuevos se crean a nivel 1 y suben hasta el {campaign.startingLevel} eligiendo cada nivel, o de golpe con lo recomendado.
           </p>
         )}
       </section>

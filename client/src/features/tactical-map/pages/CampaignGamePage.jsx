@@ -288,9 +288,17 @@ export default function CampaignGamePage() {
     );
   }
 
-  // Campaña todavía en borrador: solo el DM puede llegar aquí (es el único
-  // miembro) y vuelve a su taller en vez de ver una mesa a medio montar.
+  // Campaña todavía en borrador: el DM vuelve a su taller; quien se unió antes
+  // de tiempo espera, porque el taller no es suyo.
   if (campaign?.status === 'draft') {
+    if (!isDm) {
+      return (
+        <div className="flex h-full flex-col items-center justify-center gap-3 bg-night-950 px-4 text-center text-bone">
+          <p className="font-display text-xl text-gold">Tu DM todavía está preparando {campaign.name}</p>
+          <Link to="/campanas" className="text-gold underline">Volver al hub</Link>
+        </div>
+      );
+    }
     return <Navigate to={`/campanas/${campaignId}/taller`} replace />;
   }
 

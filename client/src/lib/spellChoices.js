@@ -103,8 +103,8 @@ const RECOMMENDED = {
   wizard: ['fire-bolt', 'light', 'mage-hand', 'ray-of-frost', 'magic-missile', 'shield', 'mage-armor', 'sleep', 'burning-hands', 'thunderwave', 'scorching-ray', 'misty-step', 'fireball', 'shatter', 'counterspell', 'hold-person', 'fly', 'detect-magic'],
 };
 
-/** Selección completa y editable: primero lo recomendado, luego lo que cure o dañe. */
-export function recommendedSpells({ classIndex, entries, limits }) {
+/** Entradas ordenadas: primero lo recomendado, luego lo que cure o dañe. */
+export function rankSpells(classIndex, entries) {
   const order = RECOMMENDED[classIndex] ?? [];
   const rank = (entry) => {
     const position = order.indexOf(entry.index);
@@ -112,6 +112,11 @@ export function recommendedSpells({ classIndex, entries, limits }) {
   };
   return entries
     .filter((entry) => !entry.custom)
-    .sort((a, b) => rank(a) - rank(b) || (a.meta?.level ?? 0) - (b.meta?.level ?? 0) || a.name.localeCompare(b.name))
+    .sort((a, b) => rank(a) - rank(b) || (a.meta?.level ?? 0) - (b.meta?.level ?? 0) || a.name.localeCompare(b.name));
+}
+
+/** Selección completa y editable a partir de lo recomendado. */
+export function recommendedSpells({ classIndex, entries, limits }) {
+  return rankSpells(classIndex, entries)
     .reduce((spells, entry) => toggleSpell(spells, entry, limits), { known: [], prepared: [] });
 }

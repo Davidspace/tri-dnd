@@ -87,8 +87,9 @@ export function correctionOptions(character, levelupId) {
   const steps = stepsFrom(character, levelupId);
   if (!steps.length) return null;
   const [{ row, current }] = steps;
-  const plan = planLevel(rewind(character, steps), asChoices(current), { roll: current.hpRoll, options: true, keepSpells: current.spells.length });
-  return { levelupId, toLevel: row.to_level, hitDie: plan.hitDie, hp: plan.hp, choices: plan.clean, options: plan.options, spellsLeft: plan.spellsLeft };
+  const before = rewind(character, steps);
+  const plan = planLevel(before, asChoices(current), { roll: current.hpRoll, options: true, keepSpells: current.spells.length });
+  return { levelupId, abilities: JSON.parse(before.abilities), toLevel: row.to_level, hitDie: plan.hitDie, hp: plan.hp, choices: plan.clean, options: plan.options, spellsLeft: plan.spellsLeft };
 }
 
 function serialize(row, character) {
